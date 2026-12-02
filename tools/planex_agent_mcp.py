@@ -11,15 +11,16 @@ import json
 import os
 import pathlib
 import re
+import subprocess
 import sys
 import urllib.error
 import urllib.parse
 import urllib.request
 
 BASE = os.environ.get("PLANEX_AGENT_BASE_URL", "https://plan-ex.ru/erpv2").rstrip("/")
-LOGIN = os.environ.get("PLANEX_AGENT_LOGIN", "")
-PASSWORD = os.environ.get("PLANEX_AGENT_PASSWORD", "")
-DOWNLOAD_DIR = pathlib.Path(os.environ.get("PLANEX_AGENT_DOWNLOAD_DIR", str(pathlib.Path.cwd() / "agent-downloads")))
+DEFAULT_DOWNLOAD_DIR = (r"C:\plan-ex\ERP-PLANEX\local\agent-downloads" if os.name == "nt"
+                        else str(pathlib.Path.home() / ".local" / "share" / "erp-planex" / "agent-downloads"))
+DOWNLOAD_DIR = pathlib.Path(os.environ.get("PLANEX_AGENT_DOWNLOAD_DIR", DEFAULT_DOWNLOAD_DIR))
 COOKIES = http.cookiejar.CookieJar()
 OPENER = urllib.request.build_opener(urllib.request.HTTPCookieProcessor(COOKIES))
 MAX_BYTES = 2_000_000
@@ -52,17 +53,42 @@ def request(path: str, data: bytes | None = None, limit: int = MAX_BYTES):
 
 
 def authenticate():
-    if not LOGIN or not PASSWORD:
-        raise RuntimeError("PLANEX_AGENT_LOGIN and PLANEX_AGENT_PASSWORD are required")
+    login, password = credentials()
     result, body = request("/login")
     parser = CsrfParser()
     parser.feed(body.decode("utf-8", "replace"))
     if not parser.token:
         raise RuntimeError("ERP login form has no CSRF token")
-    form = urllib.parse.urlencode({"login": LOGIN, "password": PASSWORD, "_csrf_token": parser.token}).encode()
+    form = urllib.parse.urlencode({"login": login, "password": password, "_csrf_token": parser.token}).encode()
     result, _ = request("/login", form)
     if urllib.parse.urlsplit(result.url).path.endswith("/login"):
         raise RuntimeError("ERP login failed")
+
+
+def credentials():
+    login = os.environ.get("PLANEX_AGENT_LOGIN", "")
+    password = os.environ.get("PLANEX_AGENT_PASSWORD", "")
+    if login and password:
+        return login, password
+    if os.name != "nt":
+        raise RuntimeError("ERP credentials are unavailable")
+    path = os.environ.get("PLANEX_AGENT_CREDENTIAL_FILE",
+                          r"C:\plan-ex\ERP-PLANEX\local\secrets\erp-visual-review.credential.xml")
+    if not pathlib.Path(path).is_file():
+        raise RuntimeError("Protected gpt credential is unavailable")
+    command = ("$c=Import-Clixml -LiteralPath $env:PLANEX_AGENT_CREDENTIAL_FILE; "
+               "if($c -isnot [pscredential]){exit 2}; "
+               "[pscustomobject]@{login=$c.UserName;password=$c.GetNetworkCredential().Password} | ConvertTo-Json -Compress")
+    env = dict(os.environ, PLANEX_AGENT_CREDENTIAL_FILE=path)
+    try:
+        result = subprocess.run(["powershell.exe", "-NoProfile", "-NonInteractive", "-Command", command],
+                                env=env, text=True, capture_output=True, timeout=15, check=True)
+        payload = json.loads(result.stdout)
+        if not payload.get("login") or not payload.get("password"):
+            raise ValueError("empty credential")
+        return payload["login"], payload["password"]
+    except (OSError, subprocess.SubprocessError, ValueError, KeyError) as exc:
+        raise RuntimeError("Protected gpt credential could not be read") from exc
 
 
 def get_json(path: str, params: dict):

@@ -4,6 +4,7 @@ import pathlib
 import subprocess
 import sys
 import unittest
+from unittest import mock
 
 ROOT = pathlib.Path(__file__).resolve().parents[1]
 SCRIPT = ROOT / "tools" / "planex_agent_mcp.py"
@@ -31,6 +32,16 @@ class AgentMcpTest(unittest.TestCase):
                      "/erpv2/company/agent-read/closing-documents/1/documents/1?redirect=evil"]:
             with self.subTest(path=path), self.assertRaises(ValueError):
                 module.save_document(path)
+
+    @unittest.skipUnless(module.os.name == 'nt', 'Windows DPAPI only')
+    def test_credentials_read_dpapi_without_logging_secret(self):
+        fake = mock.Mock(stdout='{"login":"gpt","password":"secret"}')
+        with mock.patch.object(module.pathlib.Path, 'is_file', return_value=True), \
+             mock.patch.dict(module.os.environ, {"PLANEX_AGENT_CREDENTIAL_FILE": r"C:\private\credential.xml"}, clear=True), \
+             mock.patch.object(module.subprocess, 'run', return_value=fake) as run:
+            self.assertEqual(module.credentials(), ("gpt", "secret"))
+        self.assertNotIn("secret", repr(run.call_args))
+        self.assertIn("PLANEX_AGENT_CREDENTIAL_FILE", run.call_args.kwargs["env"])
 
 
 if __name__ == "__main__":
