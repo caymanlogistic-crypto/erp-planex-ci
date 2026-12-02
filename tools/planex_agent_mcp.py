@@ -1,0 +1,175 @@
+#!/usr/bin/env python3
+"""Small stdio MCP bridge to the session-protected ERP read API.
+
+No database access, mutation tools, arbitrary URLs or credential persistence.
+"""
+from __future__ import annotations
+
+import html.parser
+import http.cookiejar
+import json
+import os
+import pathlib
+import re
+import sys
+import urllib.error
+import urllib.parse
+import urllib.request
+
+BASE = os.environ.get("PLANEX_AGENT_BASE_URL", "https://plan-ex.ru/erpv2").rstrip("/")
+LOGIN = os.environ.get("PLANEX_AGENT_LOGIN", "")
+PASSWORD = os.environ.get("PLANEX_AGENT_PASSWORD", "")
+DOWNLOAD_DIR = pathlib.Path(os.environ.get("PLANEX_AGENT_DOWNLOAD_DIR", str(pathlib.Path.cwd() / "agent-downloads")))
+COOKIES = http.cookiejar.CookieJar()
+OPENER = urllib.request.build_opener(urllib.request.HTTPCookieProcessor(COOKIES))
+MAX_BYTES = 2_000_000
+
+
+class CsrfParser(html.parser.HTMLParser):
+    def __init__(self):
+        super().__init__()
+        self.token = ""
+
+    def handle_starttag(self, tag, attrs):
+        if tag != "input":
+            return
+        data = dict(attrs)
+        if data.get("name") == "_csrf_token":
+            self.token = data.get("value", "")
+
+
+def request(path: str, data: bytes | None = None, limit: int = MAX_BYTES):
+    if not path.startswith("/") or path.startswith("//") or ".." in path.split("/"):
+        raise ValueError("Invalid ERP path")
+    url = BASE + path
+    result = OPENER.open(urllib.request.Request(url, data=data, headers={"Accept": "application/json"}), timeout=20)
+    if urllib.parse.urlsplit(result.url).netloc != urllib.parse.urlsplit(BASE).netloc:
+        raise RuntimeError("ERP redirected to another host")
+    body = result.read(limit + 1)
+    if len(body) > limit:
+        raise RuntimeError("ERP response exceeded size limit")
+    return result, body
+
+
+def authenticate():
+    if not LOGIN or not PASSWORD:
+        raise RuntimeError("PLANEX_AGENT_LOGIN and PLANEX_AGENT_PASSWORD are required")
+    result, body = request("/login")
+    parser = CsrfParser()
+    parser.feed(body.decode("utf-8", "replace"))
+    if not parser.token:
+        raise RuntimeError("ERP login form has no CSRF token")
+    form = urllib.parse.urlencode({"login": LOGIN, "password": PASSWORD, "_csrf_token": parser.token}).encode()
+    result, _ = request("/login", form)
+    if urllib.parse.urlsplit(result.url).path.endswith("/login"):
+        raise RuntimeError("ERP login failed")
+
+
+def get_json(path: str, params: dict):
+    query = urllib.parse.urlencode({key: value for key, value in params.items() if value is not None})
+    target = path + ("?" + query if query else "")
+    result, body = request(target)
+    if result.headers.get_content_type() != "application/json":
+        authenticate()
+        result, body = request(target)
+    if result.headers.get_content_type() != "application/json":
+        raise RuntimeError("ERP did not return JSON; check account access")
+    return json.loads(body)
+
+
+def save_document(path: str):
+    parsed = urllib.parse.urlsplit(path)
+    if parsed.scheme or parsed.netloc or parsed.query or parsed.fragment:
+        raise ValueError("Only ERP document paths are accepted")
+    patterns = [
+        r"/company/agent-read/closing-documents/[1-9]\d*/documents/[1-9]\d*",
+        r"/company/agent-read/contracts/[1-9]\d*/download",
+    ]
+    base_path = urllib.parse.urlsplit(BASE).path.rstrip("/")
+    internal = parsed.path.removeprefix(base_path)
+    if not any(re.fullmatch(pattern, internal) for pattern in patterns):
+        raise ValueError("Document path is outside the read-only connector")
+    if not list(COOKIES):
+        authenticate()
+    result, body = request(internal, limit=25_000_000)
+    mime = result.headers.get_content_type()
+    if mime in ("text/html", "application/json"):
+        raise RuntimeError("ERP did not return a document; check account access")
+    suffix = {"application/pdf": ".pdf", "image/jpeg": ".jpg", "image/png": ".png",
+              "image/webp": ".webp", "image/tiff": ".tiff"}.get(mime, ".bin")
+    DOWNLOAD_DIR.mkdir(mode=0o700, parents=True, exist_ok=True)
+    name = "planex-" + "-".join(re.findall(r"\d+", internal)) + suffix
+    target = DOWNLOAD_DIR / name
+    target.write_bytes(body)
+    return {"path": str(target.resolve()), "bytes": len(body), "mime_type": mime}
+
+
+TOOLS = [
+    ("list_trips", "Список доступных рейсов и, при наличии прав руководителя, плановые суммы.",
+     {"status": "string", "company": "string", "q": "string", "manager": "integer", "limit": "integer"}),
+    ("get_trip", "Карточка рейса по внутреннему id.", {"id": "integer"}),
+    ("list_closing_documents", "Закрывающие документы и адреса скачивания доступных рейсов.",
+     {"trip_id": "integer", "limit": "integer"}),
+    ("list_contracts", "Существующие договоры логистов и адреса PDF.", {"limit": "integer"}),
+    ("download_document", "Скачать разрешённый документ ERP в локальный каталог.", {"path": "string"}),
+]
+
+
+def tool_definition(item):
+    name, description, fields = item
+    required = ["id"] if name == "get_trip" else ["path"] if name == "download_document" else []
+    return {"name": name, "description": description,
+            "inputSchema": {"type": "object", "properties": {key: {"type": kind} for key, kind in fields.items()},
+                            "required": required, "additionalProperties": False}}
+
+
+def invoke(name, args):
+    if name == "list_trips":
+        return get_json("/company/agent-read/trips", args)
+    if name == "get_trip":
+        return get_json("/company/agent-read/trips/" + str(int(args["id"])), {})
+    if name == "list_closing_documents":
+        return get_json("/company/agent-read/closing-documents", args)
+    if name == "list_contracts":
+        return get_json("/company/agent-read/contracts", args)
+    if name == "download_document":
+        return save_document(args["path"])
+    raise ValueError("Unknown tool")
+
+
+def send(payload):
+    sys.stdout.write(json.dumps(payload, ensure_ascii=False) + "\n")
+    sys.stdout.flush()
+
+
+def main():
+    for line in sys.stdin:
+        try:
+            msg = json.loads(line)
+            if "id" not in msg:
+                continue
+            method = msg.get("method")
+            if method == "initialize":
+                result = {"protocolVersion": "2025-03-26", "capabilities": {"tools": {}},
+                          "serverInfo": {"name": "erp-planex-read", "version": "0.1.0"}}
+            elif method == "tools/list":
+                result = {"tools": [tool_definition(item) for item in TOOLS]}
+            elif method == "tools/call":
+                params = msg.get("params") or {}
+                result = {"content": [{"type": "text", "text": json.dumps(invoke(params["name"], params.get("arguments") or {}), ensure_ascii=False)}]}
+            elif method == "ping":
+                result = {}
+            else:
+                send({"jsonrpc": "2.0", "id": msg["id"], "error": {"code": -32601, "message": "Method not found"}})
+                continue
+            send({"jsonrpc": "2.0", "id": msg["id"], "result": result})
+        except Exception as exc:
+            if "id" in locals().get("msg", {}):
+                if msg.get("method") == "tools/call":
+                    send({"jsonrpc": "2.0", "id": msg["id"], "result": {"content": [{"type": "text", "text": str(exc)}], "isError": True}})
+                else:
+                    send({"jsonrpc": "2.0", "id": msg["id"], "error": {"code": -32603, "message": str(exc)}})
+
+
+if __name__ == "__main__":
+    main()

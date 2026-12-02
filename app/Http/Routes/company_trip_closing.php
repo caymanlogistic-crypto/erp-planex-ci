@@ -23,6 +23,7 @@ $router->post('/company/trips/closing-documents/{tripId}/documents',[$tripClosin
 $router->post('/company/trips/closing-documents/{tripId}/diagnostic-card',[$tripClosingController,'uploadDiagnosticCard'],$tripClosingPage);
 $router->post('/company/trips/closing-documents/{tripId}/documents/{documentId}/remove',[$tripClosingController,'remove'],$tripClosingPage);
 $router->get('/company/trips/closing-documents/{tripId}/documents/{documentId}',[$tripClosingController,'download'],$tripClosingPage);
+$router->get('/company/agent-read/closing-documents/{tripId}/documents/{documentId}',[$tripClosingController,'download'],[$tripClosingPage,'company.documents.trip_closing_registry']);
 $router->post('/company/trips/closing-documents/{tripId}/review',[$tripClosingController,'submit'],$tripClosingPage);
 $router->post('/company/trips/closing-documents/{tripId}/review/confirm-not-sent',[$tripClosingController,'confirmNotSent'],$tripClosingPage);
 $tripClosingRegistryPage='company.documents.trip_closing_registry';
@@ -37,3 +38,4 @@ $router->get('/company/logistics/closing-documents/{tripId}/documents/{documentI
 $router->post('/company/logistics/closing-documents/{tripId}/review',[$tripClosingController,'submit'],$tripClosingRegistryPage);
 $router->post('/company/logistics/closing-documents/{tripId}/review/confirm-not-sent',[$tripClosingController,'confirmNotSent'],$tripClosingRegistryPage);
 $router->get('/trip-closing-package/{companyId}/{token}',[$tripClosingController,'sharedPackage']);
+require_once base_path('app/Http/Routes/company_agent_read.php');
