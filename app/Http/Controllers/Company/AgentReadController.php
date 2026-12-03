@@ -7,6 +7,9 @@ use App\Core\Database;
 use App\Security\AccessRuntime;
 use App\Service\AccessControlService;
 use App\Service\DocumentGeneratorService;
+use App\Service\ClientPackageInvoiceNumberPolicy;
+use App\Service\TripCompletionService;
+use App\Service\UserSyncService;
 use App\Service\FinanceReceivedPaidService;
 use App\Service\LogistContractService;
 use App\Service\WasteTripClosingService;
@@ -14,7 +17,7 @@ use App\Service\WasteTripService;
 use PDO;
 use Throwable;
 
-/** Read-only, session-authenticated projection for local agent connectors. */
+/** Session-authenticated ERP projection and guarded client-package creation for local agents. */
 final class AgentReadController
 {
     public function __construct(private readonly array $config, private readonly Database $db) {}
@@ -44,6 +47,10 @@ final class AgentReadController
             if ($row === null) return ['error'=>'not_found'];
             $settlements=$finance?$this->settlements($pdo,[(int)$row['id']]):[];
             $result = $this->tripProjection($row, $finance, $settlements[(int)$row['id']]??null);
+            if ($finance) {
+                $result['client_package_suggested_dates']=DocumentGeneratorService::suggestClientPackageDates($pdo,$row);
+                $result['default_client_contract_number']=ClientPackageInvoiceNumberPolicy::tripDocumentNumber((int)$row['business_id']);
+            }
             $result['requests'] = array_map(static fn(array $request): array =>
                 ['id'=>(int)($request['id']??0), 'request_number'=>(string)($request['zayavka_id']??'')], $row['requests']??[]);
             return $result;
@@ -90,6 +97,145 @@ final class AgentReadController
         });
     }
 
+    public function carrierDocuments(string $tripId): void
+    {
+        $this->respond(function (PDO $pdo, array $company) use ($tripId): array {
+            if (!ctype_digit($tripId) || (int)$tripId < 1) return ['error'=>'invalid_id'];
+            $service = new TripCompletionService($pdo, (int)$company['id']);
+            if (!$service->ready()) return ['error'=>'schema_unavailable'];
+            $trip = $service->trip((int)$tripId);
+            return ['trip_id'=>(int)$trip['id'], 'business_id'=>(int)$trip['business_id'],
+                'source'=>'trip_completion_scans', 'requests'=>array_map(static fn(array $request): array => [
+                    'request_id'=>(int)$request['id'], 'request_number'=>(string)$request['zayavka_id'],
+                    'documents'=>array_map(static fn(array $doc): array => [
+                        'id'=>(int)$doc['id'], 'name'=>(string)$doc['download_name'],
+                        'mime_type'=>(string)$doc['mime_type'], 'size'=>(int)$doc['size_bytes'],
+                        'download_path'=>app_url('/company/logistics-assistant/'.(int)$trip['id'].'/documents/'.(int)$doc['id']),
+                    ], $request['documents']),
+                ], $trip['requests'])];
+        });
+    }
+
+    public function clientDocuments(): void
+    {
+        $this->respond(function (PDO $pdo): array {
+            if (!DocumentGeneratorService::schemaReady($pdo)) return ['error'=>'schema_unavailable'];
+            $userId=$this->tenantUserId($pdo);
+            $role=(string)($_SESSION['role_code']??'');
+            $tripId=(int)($_GET['trip_id']??0);
+            if ($tripId<1) return ['error'=>'invalid_id'];
+            $rows=DocumentGeneratorService::listHistory($pdo,500,$userId,$role);
+            $types=['client_sublease_crew','client_invoice','client_act','client_upd_contract','client_upd_invoice','client_upd_status2'];
+            $items=[];
+            foreach ($rows as $row) {
+                if (!in_array((string)$row['document_type'],$types,true)) continue;
+                $snapshot=json_decode((string)($row['snapshot_json']??''),true);
+                if (!is_array($snapshot) || (int)($snapshot['trip']['id']??0)!==$tripId) continue;
+                $items[]=['id'=>(int)$row['id'],'trip_id'=>$tripId,
+                    'business_id'=>(int)($snapshot['trip']['business_id']??0),
+                    'type'=>(string)$row['document_type'],'number'=>(string)$row['document_number'],
+                    'date'=>(string)$row['document_date'],
+                    'package_number'=>(string)($snapshot['package']['number']??''),
+                    'contract_number'=>(string)($snapshot['package']['contract_number']??''),
+                    'download_path'=>app_url('/company/document-generator/generated/'.(int)$row['id'].'/download')];
+            }
+            return ['items'=>$items,'source_cap'=>500,'more'=>count($rows)===500];
+        });
+    }
+
+    public function prepareClientPackage(): void
+    {
+        $this->respond(function (PDO $pdo, array $company): array {
+            $args=$this->packageArgs($_GET);
+            if (isset($args['error'])) return $args;
+            $prepared=$this->preparePackage($pdo,$company,$args);
+            if (!($prepared['ok']??false)) return ['ok'=>false,'errors'=>$prepared['errors']??['Проверка не пройдена.']];
+            $preview=[
+                'trip_id'=>$args['trip_id'], 'business_id'=>(int)$prepared['trip']['business_id'],
+                'client_id'=>$args['client_id'], 'client'=>(string)$prepared['client']['name'],
+                'variant'=>$args['variant'], 'contract_number'=>(string)$prepared['contract_number'],
+                'invoice_number'=>(string)$prepared['package_number'],
+                'act_or_upd_number'=>(string)$prepared['transfer_number'],
+                'dates'=>$prepared['package_dates'], 'amount'=>(string)$prepared['package_amount'],
+                'existing_package'=>(bool)$prepared['package_exists'],
+            ];
+            if ($preview['existing_package']) return ['ok'=>false,'errors'=>['Комплект уже существует. Перезапись через агентский коннектор запрещена.'],'preview'=>$preview];
+            $token=bin2hex(random_bytes(24));
+            $_SESSION['agent_client_package_preview']=[
+                'token'=>$token,'args'=>$args,'digest'=>hash('sha256',json_encode($preview,JSON_UNESCAPED_UNICODE|JSON_THROW_ON_ERROR)),
+                'expires'=>time()+600,
+            ];
+            return ['ok'=>true,'preview'=>$preview,'preview_token'=>$token,'csrf_token'=>csrfToken(),
+                'numbering_rule'=>'Номер договора по умолчанию: YY-номер рейса; фактический номер берётся из preview. Номер счёта может отличаться для исторических рейсов.'];
+        });
+    }
+
+    public function createClientPackage(): void
+    {
+        $this->respond(function (PDO $pdo, array $company): array {
+            $state=$_SESSION['agent_client_package_preview']??null;
+            unset($_SESSION['agent_client_package_preview']);
+            $token=(string)($_POST['preview_token']??'');
+            if (!is_array($state) || $token==='' || !hash_equals((string)($state['token']??''),$token)
+                || (int)($state['expires']??0)<time()) return ['error'=>'preview_expired'];
+            $args=$state['args'];
+            if (!is_array($args)) return ['error'=>'preview_expired'];
+            $prepared=$this->preparePackage($pdo,$company,$args);
+            if (!($prepared['ok']??false)) return ['ok'=>false,'errors'=>$prepared['errors']??['Проверка не пройдена.']];
+            if ($prepared['package_exists']) return ['error'=>'package_exists'];
+            $preview=['trip_id'=>$args['trip_id'],'business_id'=>(int)$prepared['trip']['business_id'],
+                'client_id'=>$args['client_id'],'client'=>(string)$prepared['client']['name'],
+                'variant'=>$args['variant'],'contract_number'=>(string)$prepared['contract_number'],
+                'invoice_number'=>(string)$prepared['package_number'],
+                'act_or_upd_number'=>(string)$prepared['transfer_number'],
+                'dates'=>$prepared['package_dates'],'amount'=>(string)$prepared['package_amount'],
+                'existing_package'=>(bool)$prepared['package_exists']];
+            if (!hash_equals((string)$state['digest'],hash('sha256',json_encode($preview,JSON_UNESCAPED_UNICODE|JSON_THROW_ON_ERROR))))
+                return ['error'=>'preview_changed'];
+            $userId=$this->tenantUserId($pdo,true,$company);
+            $role=(string)($_SESSION['role_code']??'');
+            $ids=DocumentGeneratorService::generateClientPackage($pdo,(int)$company['id'],$userId,$role,$prepared,false);
+            return ['ok'=>true,'trip_id'=>$args['trip_id'],'business_id'=>$preview['business_id'],
+                'contract_number'=>$preview['contract_number'],'invoice_number'=>$preview['invoice_number'],
+                'act_or_upd_number'=>$preview['act_or_upd_number'],
+                'documents'=>array_map(static fn(string $type,int $id): array => [
+                    'type'=>$type,'id'=>$id,'download_path'=>app_url('/company/document-generator/generated/'.$id.'/download')
+                ],array_keys($ids),array_values($ids))];
+        });
+    }
+
+    private function packageArgs(array $input): array
+    {
+        $tripId=(int)($input['trip_id']??0);
+        $clientId=(int)($input['client_id']??0);
+        $variant=(string)($input['variant']??'');
+        if ($tripId<1 || $clientId<1 || !in_array($variant,['act','upd'],true)) return ['error'=>'invalid_package_args'];
+        return ['trip_id'=>$tripId,'client_id'=>$clientId,'variant'=>$variant,
+            'contract_date'=>(string)($input['contract_date']??''),
+            'invoice_date'=>(string)($input['invoice_date']??''),
+            'act_date'=>(string)($input['act_date']??''),
+            'contract_number'=>(string)($input['contract_number']??'')];
+    }
+
+    private function preparePackage(PDO $pdo,array $company,array $args): array
+    {
+        if (!DocumentGeneratorService::schemaReady($pdo)) return ['ok'=>false,'errors'=>['Схема генератора недоступна.']];
+        $userId=$this->tenantUserId($pdo);
+        return DocumentGeneratorService::prepareClientPackage($pdo,$company,(int)$company['id'],$userId,
+            (string)($_SESSION['role_code']??''),$args['client_id'],$args['trip_id'],$args['contract_date'],
+            $args['invoice_date'],$args['act_date'],null,$args['variant'],$args['contract_number']);
+    }
+
+    private function tenantUserId(PDO $pdo,bool $sync=false,array $company=[]): int
+    {
+        $membership=AccessControlService::effectiveMembershipId();
+        if ($sync && ($membership??0)>0) {
+            $central=$this->db->connection();
+            return (new UserSyncService($this->config))->resolveMembershipTenantUserId($central,$pdo,(int)$company['id'],(int)$membership);
+        }
+        return DocumentGeneratorService::resolveActorTenantUserId($pdo,$membership,(int)($_SESSION['user_id']??0));
+    }
+
     public function contractDownload(string $id): void
     {
         header('Cache-Control: private, no-store');
@@ -124,6 +270,7 @@ final class AgentReadController
     {
         $result=['id'=>(int)$row['id'],'business_id'=>(int)$row['business_id'],
             'status'=>(string)$row['status'],'client'=>(string)($row['client_name']??''),
+            'client_id'=>(int)($row['client_id']??0),
             'executor'=>(string)($row['executor_contractor_name']??''),
             'manager'=>(string)($row['responsible_name']??''),
             'planned_start'=>(string)($row['planned_start_date']??''),

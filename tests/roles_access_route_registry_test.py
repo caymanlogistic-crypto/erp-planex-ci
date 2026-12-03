@@ -37,15 +37,22 @@ for path in sorted((ROOT / "app/Http/Routes").glob("*.php")):
         company_routes.append(item)
         if argc < 3: unmapped.append(item)
 
-assert len(company_routes) == 455, f"company route inventory drift: {len(company_routes)}"
+assert len(company_routes) == 459, f"company route inventory drift: {len(company_routes)}"
 agent_routes = (ROOT / 'app/Http/Routes/company_agent_read.php').read_text(encoding='utf-8')
 for endpoint in ('/company/agent-read/trips', '/company/agent-read/trips/{id}',
                  '/company/agent-read/closing-documents', '/company/agent-read/contracts',
-                 '/company/agent-read/contracts/{id}/download'):
+                 '/company/agent-read/contracts/{id}/download',
+                 '/company/agent-read/carrier-documents/{tripId}',
+                 '/company/agent-read/client-documents',
+                 '/company/agent-read/client-package/prepare',
+                 '/company/agent-read/client-package/create'):
     assert ('app/Http/Routes/company_agent_read.php', endpoint) in company_routes
 assert agent_routes.count("'company.trips.waste'") == 2
 assert agent_routes.count("['company.documents.trip_closing', 'company.documents.trip_closing_registry']") == 1
 assert agent_routes.count("['company.logistics.contracts', 'company.documents.logist_contracts']") == 2
+assert agent_routes.count("'company.documents.collection'") == 1
+assert agent_routes.count("'company.documents.history'") == 1
+assert agent_routes.count("'company.documents.create'") == 2
 for endpoint in ('/company/logistics/contracts', '/company/logistics/contracts/prepare', '/company/logistics/contracts/create', '/company/logistics/contracts/{id}', '/company/logistics/contracts/{id}/download', '/company/document-generator/logist-contracts', '/company/document-generator/logist-contracts/{id}/review'):
     assert ('app/Http/Routes/company_document_generator.php', endpoint) in company_routes
 for endpoint in ('/company/driver-ts-data','/company/driver-ts-data/{id}/detail','/company/driver-ts-data/{id}/files/{documentId}','/company/driver-ts-data/{id}/archive'):
