@@ -88,7 +88,7 @@ foreach ($routePages as $file => $pageKeys) {
     foreach ($pageKeys as $pageKey) endpointExpect(str_contains($source, $pageKey), "{$file} missing {$pageKey}");
     $declarationCount += count($counts);
 }
-endpointExpect($declarationCount === 270, 'owned inventory must contain exactly 268 protected and two token-gated archive declarations');
+endpointExpect($declarationCount === 274, 'owned inventory must contain exactly 272 protected and two token-gated archive declarations');
 
 $ownedSources = '';
 foreach (array_keys($routePages) as $file) $ownedSources .= file_get_contents($root . '/app/Http/Routes/' . $file);

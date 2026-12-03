@@ -1,11 +1,12 @@
 #!/usr/bin/env python3
-"""Small stdio MCP bridge to the session-protected ERP read API.
+"""Small stdio MCP bridge to the session-protected ERP agent API.
 
-No database access, mutation tools, arbitrary URLs or credential persistence.
+No database access, arbitrary URLs or credential persistence.
 """
 from __future__ import annotations
 
 import html.parser
+import hashlib
 import http.cookiejar
 import json
 import os
@@ -24,6 +25,7 @@ DOWNLOAD_DIR = pathlib.Path(os.environ.get("PLANEX_AGENT_DOWNLOAD_DIR", DEFAULT_
 COOKIES = http.cookiejar.CookieJar()
 OPENER = urllib.request.build_opener(urllib.request.HTTPCookieProcessor(COOKIES))
 MAX_BYTES = 2_000_000
+PREVIEW_CSRF = {}
 
 
 class CsrfParser(html.parser.HTMLParser):
@@ -103,6 +105,14 @@ def get_json(path: str, params: dict):
     return json.loads(body)
 
 
+def post_json(path: str, params: dict):
+    form = urllib.parse.urlencode(params).encode()
+    result, body = request(path, form)
+    if result.headers.get_content_type() != "application/json":
+        raise RuntimeError("ERP did not return JSON; check session and permissions")
+    return json.loads(body)
+
+
 def save_document(path: str):
     parsed = urllib.parse.urlsplit(path)
     if parsed.scheme or parsed.netloc or parsed.query or parsed.fragment:
@@ -110,21 +120,24 @@ def save_document(path: str):
     patterns = [
         r"/company/agent-read/closing-documents/[1-9]\d*/documents/[1-9]\d*",
         r"/company/agent-read/contracts/[1-9]\d*/download",
+        r"/company/logistics-assistant/[1-9]\d*/documents/[1-9]\d*",
+        r"/company/document-generator/generated/[1-9]\d*/download",
     ]
     base_path = urllib.parse.urlsplit(BASE).path.rstrip("/")
     internal = parsed.path.removeprefix(base_path)
     if not any(re.fullmatch(pattern, internal) for pattern in patterns):
-        raise ValueError("Document path is outside the read-only connector")
+        raise ValueError("Document path is outside the agent connector")
     if not list(COOKIES):
         authenticate()
-    result, body = request(internal, limit=25_000_000)
+    result, body = request(internal, limit=100_000_000)
     mime = result.headers.get_content_type()
     if mime in ("text/html", "application/json"):
         raise RuntimeError("ERP did not return a document; check account access")
-    suffix = {"application/pdf": ".pdf", "image/jpeg": ".jpg", "image/png": ".png",
+    suffix = {"application/pdf": ".pdf", "application/vnd.openxmlformats-officedocument.wordprocessingml.document": ".docx",
+              "image/jpeg": ".jpg", "image/png": ".png",
               "image/webp": ".webp", "image/tiff": ".tiff"}.get(mime, ".bin")
     DOWNLOAD_DIR.mkdir(mode=0o700, parents=True, exist_ok=True)
-    name = "planex-" + "-".join(re.findall(r"\d+", internal)) + suffix
+    name = "planex-" + "-".join(re.findall(r"\d+", internal)) + "-" + hashlib.sha256(internal.encode()).hexdigest()[:10] + suffix
     target = DOWNLOAD_DIR / name
     target.write_bytes(body)
     return {"path": str(target.resolve()), "bytes": len(body), "mime_type": mime}
@@ -137,13 +150,23 @@ TOOLS = [
     ("list_closing_documents", "Закрывающие документы и адреса скачивания доступных рейсов.",
      {"trip_id": "integer", "limit": "integer"}),
     ("list_contracts", "Существующие договоры логистов и адреса PDF.", {"limit": "integer"}),
+    ("list_carrier_documents", "Все активные сканы ТН по заявкам рейса, переданные в модуль сбора документов.", {"trip_id": "integer"}),
+    ("list_client_documents", "Созданные договор, счёт и акт/УПД клиента по рейсу с фактическими номерами.", {"trip_id": "integer"}),
+    ("prepare_client_package", "Проверить создание клиентского договора со счётом и актом/УПД. Ничего не создаёт; возвращает номер и токен подтверждения.",
+     {"trip_id": "integer", "client_id": "integer", "variant": "string", "contract_date": "string",
+      "invoice_date": "string", "act_date": "string", "contract_number": "string"}),
+    ("create_client_package", "Создать проверенный комплект клиенту по preview_token. Меняет данные ERP; нужен конкретный запрос владельца. Перезапись запрещена.",
+     {"preview_token": "string"}),
     ("download_document", "Скачать разрешённый документ ERP в локальный каталог.", {"path": "string"}),
 ]
 
 
 def tool_definition(item):
     name, description, fields = item
-    required = ["id"] if name == "get_trip" else ["path"] if name == "download_document" else []
+    required = (["id"] if name == "get_trip" else ["path"] if name == "download_document" else
+                ["trip_id", "client_id", "variant", "contract_date", "invoice_date", "act_date"] if name == "prepare_client_package" else
+                ["preview_token"] if name == "create_client_package" else
+                ["trip_id"] if name in ("list_carrier_documents", "list_client_documents") else [])
     return {"name": name, "description": description,
             "inputSchema": {"type": "object", "properties": {key: {"type": kind} for key, kind in fields.items()},
                             "required": required, "additionalProperties": False}}
@@ -158,6 +181,23 @@ def invoke(name, args):
         return get_json("/company/agent-read/closing-documents", args)
     if name == "list_contracts":
         return get_json("/company/agent-read/contracts", args)
+    if name == "list_carrier_documents":
+        return get_json("/company/agent-read/carrier-documents/" + str(int(args["trip_id"])), {})
+    if name == "list_client_documents":
+        return get_json("/company/agent-read/client-documents", args)
+    if name == "prepare_client_package":
+        payload = get_json("/company/agent-read/client-package/prepare", args)
+        csrf = payload.pop("csrf_token", None)
+        if csrf and payload.get("preview_token"):
+            PREVIEW_CSRF[payload["preview_token"]] = csrf
+        return payload
+    if name == "create_client_package":
+        token = args["preview_token"]
+        csrf = PREVIEW_CSRF.pop(token, None)
+        if not csrf:
+            raise ValueError("Run prepare_client_package in this MCP session first")
+        return post_json("/company/agent-read/client-package/create",
+                         {"preview_token": token, "_csrf_token": csrf})
     if name == "download_document":
         return save_document(args["path"])
     raise ValueError("Unknown tool")
