@@ -2,6 +2,7 @@
   const root = document.querySelector('[data-logist-contracts]');
   if (!root) return;
   const owner = root.dataset.owner === '1';
+  const readonly = root.dataset.readonly === '1';
   const csrf = root.querySelector('[data-csrf]').value;
   const form = root.querySelector('[data-form]');
   const formDialog = root.querySelector('[data-form-dialog]');
@@ -37,6 +38,7 @@
     const s = record.snapshot || {};
     return {
       id:Number(record.id), trip_id:Number(record.trip_id), business_id:Number(record.business_id),
+      issuer:s.logist_contract?.issuer || 'planex',
       type:record.contract_type, version:Number(record.version_no), status:record.status,
       reason:record.review_reason || '', logist:record.logist_name || '',
       description:s.service?.description || s.trip?.comment || '',
@@ -63,11 +65,11 @@
   }
   function render() {
     const query = search.value.trim().toLocaleLowerCase('ru-RU');
-    const visible = rows.filter(row => [row.business_id,row.description,row.contractor,row.driver,row.logist].join(' ').toLocaleLowerCase('ru-RU').includes(query));
+    const visible = rows.filter(row => [row.business_id,row.description,row.contractor,row.driver,row.logist,row.issuer === 'mg_logistic' ? 'МГ ЛОГИСТИК' : 'ПЛАНЭКС'].join(' ').toLocaleLowerCase('ru-RU').includes(query));
     root.querySelector('[data-count]').textContent = visible.length;
     root.querySelector('[data-rows]').innerHTML = visible.length ? visible.map(row => `
       <tr tabindex="0" data-id="${row.id}" data-registry-row-id="${row.id}" class="${row.status === 'pending' ? 'registry-ui-warning' : ''}">
-        <td><span class="registry-id registry-ui-name">#${row.business_id}</span><span class="registry-ui-secondary">Версия ${row.version}</span><span class="registry-ui-secondary">${statusLabel[row.status] || ''}</span></td>
+        <td><span class="registry-id registry-ui-name">#${row.business_id}</span><span class="registry-ui-secondary">${row.issuer === 'mg_logistic' ? 'МГ ЛОГИСТИК' : 'ПЛАНЭКС'}</span><span class="registry-ui-secondary">Версия ${row.version}</span><span class="registry-ui-secondary">${statusLabel[row.status] || ''}</span></td>
         <td class="registry-ui-trip-cell"><span class="registry-ui-trip" data-registry-trip title="${escapeHtml(row.description)}">${escapeHtml(row.description || '—')}</span><span class="registry-ui-secondary">${typeLabel[row.type] || ''}</span></td>
         <td class="registry-ui-primary">${formatDate(row.start)}</td><td class="registry-ui-primary">${escapeHtml(row.contractor || '—')}</td><td class="registry-ui-primary">${escapeHtml(row.driver || '—')}</td>
         <td class="registry-ui-primary">${escapeHtml(row.price)} ₽</td><td class="registry-ui-primary">${escapeHtml(row.vat)}</td>${owner ? `<td class="registry-ui-primary">${escapeHtml(row.logist || '—')}</td>` : ''}
@@ -117,6 +119,7 @@
         if (!trip) throw new Error('Рейс больше недоступен после синхронизации.');
         form.elements.trip_choice.value = tripLabel(trip);
         form.querySelector(`[name="contract_type"][value="${previous.type}"]`).checked = true;
+        form.querySelector(`[name="issuer"][value="${previous.issuer}"]`).checked = true;
         fillFromTrip();
         form.elements.price.value = previous.price;
         form.elements.vat_mode.value = previous.vat;
@@ -142,12 +145,12 @@
       const history = (result.versions || []).filter(v => Number(v.id) !== row.id);
       root.querySelector('[data-detail-body]').innerHTML = `
         <div class="field"><span class="page-eyebrow">РЕЙС</span><p class="registry-ui-modal-text"><strong class="registry-ui-entity-id">#${row.business_id}</strong> · ${escapeHtml(row.description || '—')}</p></div>
-        <div class="field"><span class="page-eyebrow">ДОГОВОР</span><p class="registry-ui-modal-text">${typeLabel[row.type]} · ${formatDate(row.start)} — ${formatDate(row.finish)}<br>${escapeHtml(row.contractor)} — ${escapeHtml(row.driver)}<br>${escapeHtml(row.price)} ₽ · ${escapeHtml(row.vat)}</p></div>
+        <div class="field"><span class="page-eyebrow">ДОГОВОР</span><p class="registry-ui-modal-text">${row.issuer === 'mg_logistic' ? 'МГ ЛОГИСТИК' : 'ПЛАНЭКС'} · ${typeLabel[row.type]} · ${formatDate(row.start)} — ${formatDate(row.finish)}<br>${escapeHtml(row.contractor)} — ${escapeHtml(row.driver)}<br>${escapeHtml(row.price)} ₽ · ${escapeHtml(row.vat)}</p></div>
         <div class="field"><span class="page-eyebrow">СОГЛАСОВАНИЕ</span><p class="registry-ui-modal-text">${statusLabel[row.status]} · ${escapeHtml(row.logist || '—')}${row.reason ? '<br>Причина: '+escapeHtml(row.reason) : ''}</p></div>
         ${history.length ? `<div class="field"><span class="page-eyebrow">ПРЕЖНИЕ ВЕРСИИ</span><p class="registry-ui-modal-text">${history.map(v => `<a href="${root.dataset.detailBase}/${v.id}/download">Версия ${v.version_no}</a> — ${statusLabel[v.status]}${v.review_reason ? ': '+escapeHtml(v.review_reason) : ''}`).join('<br>')}</p></div>` : ''}
         <div class="${history.length ? 'registry-ui-modal-preview' : 'field'}"><span class="page-eyebrow">МАРШРУТ И СОСТАВ РЕЙСА</span><p class="registry-ui-modal-text">${escapeHtml(s.service?.route || s.trip?.comment || '—')}<br>${escapeHtml([s.vehicle?.model,s.vehicle?.plate,s.trailer?.model,s.trailer?.plate].filter(Boolean).join(', ') || '—')}<br>${escapeHtml((s.requests || []).map(r => r.zayavka_id).filter(Boolean).join(', ') || '—')}</p></div>
         <div class="field" data-reason hidden><label class="field-label" for="lc-reason">Причина отказа</label><input class="field-input" id="lc-reason" maxlength="1000"></div>`;
-      root.querySelector('[data-actions]').innerHTML = owner ? `<button type="button" class="btn btn-ghost" data-close>Отменить</button><a class="btn btn-secondary" href="${root.dataset.detailBase}/${row.id}/download">Скачать PDF</a>${row.status === 'pending' ? '<button type="button" class="btn btn-secondary" data-reject>Отказать</button><button type="button" class="btn btn-primary" data-approve>Согласовать</button>' : ''}` : `<button type="button" class="btn btn-ghost" data-close>Отменить</button><a class="btn btn-secondary" href="${root.dataset.detailBase}/${row.id}/download">Скачать PDF</a><button type="button" class="btn btn-primary" data-edit>Редактировать</button>`;
+      root.querySelector('[data-actions]').innerHTML = owner ? `<button type="button" class="btn btn-ghost" data-close>Отменить</button><a class="btn btn-secondary" href="${root.dataset.detailBase}/${row.id}/download">Скачать PDF</a>${row.status === 'pending' ? '<button type="button" class="btn btn-secondary" data-reject>Отказать</button><button type="button" class="btn btn-primary" data-approve>Согласовать</button>' : ''}` : `<button type="button" class="btn btn-ghost" data-close>Отменить</button><a class="btn btn-secondary" href="${root.dataset.detailBase}/${row.id}/download">Скачать PDF</a>${readonly ? '' : '<button type="button" class="btn btn-primary" data-edit>Редактировать</button>'}`;
       detailDialog.showModal();
     } catch (error) { showPageError(error.message); }
   }
@@ -165,7 +168,7 @@
       detailDialog.close(); render();
     } catch (error) { detailError.textContent = error.message; detailError.hidden = false; }
   }
-  root.querySelector('[data-create]').addEventListener('click',() => openForm());
+  root.querySelector('[data-create]')?.addEventListener('click',() => openForm());
   search.addEventListener('input',render);
   form.elements.trip_choice.addEventListener('input',fillFromTrip);
   root.querySelector('[data-rows]').addEventListener('dblclick',event => { const tr=event.target.closest('tr[data-id]'); if(tr) openDetail(Number(tr.dataset.id)); });
@@ -184,7 +187,7 @@
     if (!form.elements.start_date.value) { showError('У рейса не указана дата начала.'); return; }
     const fields = {
       trip_id:trip.id, route_executor_id:executor.crew_id,
-      contract_type:form.elements.contract_type.value,
+      contract_type:form.elements.contract_type.value, issuer:form.elements.issuer.value,
       start_date:form.elements.start_date.value, finish_date:form.elements.finish_date.value,
       price:form.elements.price.value, vat_mode:form.elements.vat_mode.value
     };
@@ -192,7 +195,7 @@
     try {
       const result = await post(root.dataset.createUrl,fields);
       const created = rowFromRecord(result.row);
-      const previous = rows.findIndex(item => item.trip_id === created.trip_id && item.type === created.type);
+      const previous = rows.findIndex(item => item.trip_id === created.trip_id && item.type === created.type && item.issuer === created.issuer);
       const wasPending = previous >= 0 && rows[previous].status === 'pending';
       if (previous >= 0) rows.splice(previous,1);
       rows.unshift(created);

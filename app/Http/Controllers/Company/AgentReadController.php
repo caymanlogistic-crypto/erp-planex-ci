@@ -85,11 +85,15 @@ final class AgentReadController
             if (!LogistContractService::schemaReady($pdo)) return ['error'=>'schema_unavailable'];
             $membership=AccessControlService::effectiveMembershipId();
             $userId=DocumentGeneratorService::resolveActorTenantUserId($pdo,$membership,(int)($_SESSION['user_id']??0));
-            $owner=$this->canSeeFinance();
-            $rows=LogistContractService::list($pdo,$userId,$owner);
+            $mgViewer=AccessControlService::canAccessPage('company.documents.logist_contracts_mg')
+                && !AccessControlService::canAccessPage('company.logistics.contracts')
+                && !AccessControlService::canAccessPage('company.documents.logist_contracts');
+            $owner=$this->canSeeFinance() || $mgViewer;
+            $rows=LogistContractService::list($pdo,$userId,$owner,$mgViewer ? LogistContractService::ISSUER_MG : null);
             $limit=min(100,max(1,(int)($_GET['limit']??50)));
             return ['items'=>array_map(static fn(array $row): array => [
                 'id'=>(int)$row['id'],'trip_id'=>(int)$row['trip_id'],
+                'issuer'=>LogistContractService::issuer($row),
                 'type'=>(string)$row['contract_type'],'version'=>(int)$row['version_no'],
                 'status'=>(string)$row['status'],'pdf_name'=>(string)$row['pdf_name'],
                 'download_path'=>app_url('/company/agent-read/contracts/'.(int)$row['id'].'/download'),
@@ -252,7 +256,11 @@ final class AgentReadController
             $pdo=(new Database(companyDatabaseConfig($this->config,$company)))->connection();
             $userId=DocumentGeneratorService::resolveActorTenantUserId($pdo,
                 AccessControlService::effectiveMembershipId(),(int)($_SESSION['user_id']??0));
-            $row=LogistContractService::get($pdo,(int)$id,$userId,$this->canSeeFinance());
+            $mgViewer=AccessControlService::canAccessPage('company.documents.logist_contracts_mg')
+                && !AccessControlService::canAccessPage('company.logistics.contracts')
+                && !AccessControlService::canAccessPage('company.documents.logist_contracts');
+            $row=LogistContractService::get($pdo,(int)$id,$userId,$this->canSeeFinance() || $mgViewer,
+                $mgViewer ? LogistContractService::ISSUER_MG : null);
             $path=LogistContractService::pdfPath($row,$companyId);
             header('Content-Type: application/pdf');
             header('Content-Length: '.filesize($path));

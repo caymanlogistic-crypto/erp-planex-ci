@@ -17,17 +17,57 @@ require_once __DIR__ . '/FinanceObligationService.php';
 
 final class LogistContractService
 {
+    public const ISSUER_PLANEX = 'planex';
+    public const ISSUER_MG = 'mg_logistic';
+
+    public static function issuer(array $row): string
+    {
+        return (string)($row['snapshot']['logist_contract']['issuer'] ?? self::ISSUER_PLANEX);
+    }
+
+    private static function mgCompany(): array
+    {
+        return [
+            'name'=>'ООО «МГ ЛОГИСТИК»', 'inn'=>'6685231046', 'kpp'=>'668501001',
+            'ogrn'=>'1269600001120',
+            'legal_address'=>'620100, Свердловская область, г.о. город Екатеринбург, г. Екатеринбург, ул. Куйбышева, д. 159а, пом. 137',
+            'physical_address'=>'143026, г. Москва, ул. Зворыкина, 1 к2, 8',
+            'bank_name'=>'АО «АЛЬФА-БАНК»', 'bank_account'=>'40702810801020003650',
+            'bank_corr_account'=>'30101810200000000593', 'bank_bik'=>'044525593',
+            'contact_phone'=>'+7 999 799 2422', 'contact_email'=>'Shibanov@mg-log.ru',
+            'director_full_name'=>'Кушнарева Наталья Юрьевна', 'director_position'=>'Директор',
+        ];
+    }
+
+    private static function mgTemplate(string $type): array
+    {
+        [$file, $sha] = match ($type) {
+            'lease' => ['mg_vehicle_lease_crew_v1.docx', 'e83efd9117faf61357fb4dfb9e105c4a989f7bbed9fe062d84355c18dc0df79f'],
+            'sublease' => ['mg_carrier_sublease_crew_v1.docx', 'b3f1068c42b9a9659f4774934eeb8924cf20c58e83e44a9298df98f3e35c0be7'],
+            default => throw new RuntimeException('Выберите вид договора.'),
+        };
+        $path = base_path('resources/document-templates/' . $file);
+        if (!is_file($path) || !hash_equals($sha, hash_file('sha256', $path) ?: '')) {
+            throw new RuntimeException('Контрольная сумма шаблона МГ Логистик не совпадает.');
+        }
+        return [$path, $file, $sha];
+    }
     public static function schemaReady(PDO $pdo): bool
     {
         $q = $pdo->query("SELECT COUNT(*) FROM information_schema.TABLES WHERE TABLE_SCHEMA=DATABASE() AND TABLE_NAME='logist_contracts'");
         return (int)$q->fetchColumn() === 1;
     }
 
-    public static function list(PDO $pdo, int $userId, bool $owner): array
+    public static function list(PDO $pdo, int $userId, bool $owner, ?string $issuerScope = null): array
     {
         $where = $owner ? '' : 'WHERE created_by_user_id=' . (int)$userId;
+        if ($issuerScope !== null) {
+            if (!in_array($issuerScope, [self::ISSUER_PLANEX,self::ISSUER_MG], true)) throw new RuntimeException('Неизвестное юридическое лицо.');
+            $where .= ($where === '' ? 'WHERE ' : ' AND ')
+                . "COALESCE(JSON_UNQUOTE(JSON_EXTRACT(snapshot_json,'$.logist_contract.issuer')),'planex')=" . $pdo->quote($issuerScope);
+        }
         $sql = "SELECT c.*,u.full_name AS logist_name FROM logist_contracts c LEFT JOIN users u ON u.id=c.created_by_user_id WHERE c.id IN
-            (SELECT MAX(id) FROM logist_contracts {$where} GROUP BY trip_id,contract_type" . ($owner ? '' : ',created_by_user_id') . ") ORDER BY c.id DESC LIMIT 500";
+            (SELECT MAX(id) FROM logist_contracts {$where} GROUP BY trip_id,contract_type,COALESCE(JSON_UNQUOTE(JSON_EXTRACT(snapshot_json,'$.logist_contract.issuer')),'planex')" . ($owner ? '' : ',created_by_user_id') . ") ORDER BY c.id DESC LIMIT 500";
         $rows = $pdo->query($sql)->fetchAll(PDO::FETCH_ASSOC);
         foreach ($rows as &$row) $row['snapshot'] = self::decodeSnapshot($row);
         return $rows;
@@ -36,7 +76,7 @@ final class LogistContractService
     public static function pendingCount(PDO $pdo): int
     {
         $sql = "SELECT COUNT(*) FROM logist_contracts c JOIN
-            (SELECT trip_id,contract_type,MAX(id) id FROM logist_contracts GROUP BY trip_id,contract_type) latest ON latest.id=c.id
+            (SELECT trip_id,contract_type,COALESCE(JSON_UNQUOTE(JSON_EXTRACT(snapshot_json,'$.logist_contract.issuer')),'planex') issuer,MAX(id) id FROM logist_contracts GROUP BY trip_id,contract_type,issuer) latest ON latest.id=c.id
             WHERE c.status='pending'";
         return (int)$pdo->query($sql)->fetchColumn();
     }
@@ -61,6 +101,8 @@ final class LogistContractService
 
     public static function create(PDO $pdo, array $company, int $companyId, int $userId, string $role, array $actor, array $input): array
     {
+        $issuer = (string)($input['issuer'] ?? self::ISSUER_PLANEX);
+        if (!in_array($issuer, [self::ISSUER_PLANEX,self::ISSUER_MG], true)) throw new RuntimeException('Выберите юридическое лицо договора.');
         $tripId = (int)($input['trip_id'] ?? 0);
         self::assertCurrentLogist($pdo, $userId, $role);
         $trip = self::withTripReadScope($role, static fn(): ?array => WasteTripService::fetchTrip($pdo, $tripId, false));
@@ -99,14 +141,22 @@ final class LogistContractService
         }
         if (!$template) throw new RuntimeException('Актуальный шаблон договора не найден.');
         $params = ['contract_date'=>$start,'start_date'=>$start,'finish_date'=>$finish,'price'=>$price,'vat_mode'=>$vat];
-        $prepared = self::withTripReadScope($role, static fn(): array => DocumentGeneratorService::prepareFromTrip($pdo, $company, $companyId, $userId, $role, (int)$template['id'], $tripId, $params, null, $crew));
+        $contractCompany = $issuer === self::ISSUER_MG ? array_replace($company, self::mgCompany()) : $company;
+        $prepared = self::withTripReadScope($role, static fn(): array => DocumentGeneratorService::prepareFromTrip($pdo, $contractCompany, $companyId, $userId, $role, (int)$template['id'], $tripId, $params, null, $crew));
         if (!($prepared['ok'] ?? false)) throw new RuntimeException(implode(' ', $prepared['errors'] ?? ['Договор не прошёл проверку.']));
+        $businessId = (int)($trip['business_id'] ?? 0);
+        if ($issuer === self::ISSUER_MG) {
+            $number = 'А-' . $businessId;
+            $prepared['values']['contract.number'] = $number;
+            $prepared['snapshot']['document']['number'] = $number;
+            $prepared['snapshot']['parameters']['contract_number'] = $number;
+        }
         $active = $prepared['template'];
         $templatePath = DocumentService::resolveStoredPath($companyId, (string)$active['stored_path']);
         if (!$templatePath || !hash_equals((string)$active['sha256'], hash_file('sha256', $templatePath) ?: '')) {
             throw new RuntimeException('Контрольная сумма актуального шаблона не совпадает.');
         }
-        $businessId = (int)($trip['business_id'] ?? 0);
+        $mgTemplate = $issuer === self::ISSUER_MG ? self::mgTemplate($type) : null;
         if ($businessId <= 0) throw new RuntimeException('Не найден ID рейса.');
         $lockName = 'erp_logist_contract_' . substr(hash('sha256', $companyId . ':' . $tripId . ':' . $type), 0, 24);
         $lock = $pdo->prepare('SELECT GET_LOCK(?,10)');
@@ -122,11 +172,12 @@ final class LogistContractService
             if (!is_dir($absoluteDir) && !mkdir($absoluteDir, 0775, true) && !is_dir($absoluteDir)) throw new RuntimeException('Не удалось создать каталог договора.');
             $relativePath = $relativeDir . '/' . bin2hex(random_bytes(16)) . '.pdf';
             $path = storage_path($relativePath);
-            LogistContractPdfService::render($templatePath, $prepared['values'], $prepared['request_values'], $path);
+            LogistContractPdfService::render($mgTemplate[0] ?? $templatePath, $prepared['values'], $prepared['request_values'], $path, $issuer === self::ISSUER_PLANEX);
             $sha = hash_file('sha256', $path) ?: '';
             if ($sha === '') throw new RuntimeException('Не удалось проверить PDF договора.');
             $snapshot = $prepared['snapshot'];
-            $snapshot['logist_contract'] = ['type'=>$type,'version'=>$version,'trip_id'=>$tripId,'business_id'=>$businessId];
+            $snapshot['logist_contract'] = ['type'=>$type,'version'=>$version,'trip_id'=>$tripId,'business_id'=>$businessId,'issuer'=>$issuer];
+            if ($mgTemplate !== null) $snapshot['logist_contract']['template'] = ['file'=>$mgTemplate[1], 'sha256'=>$mgTemplate[2]];
             $name = DocumentGeneratorService::contractDownloadName($businessId, (string)($snapshot['driver']['full_name'] ?? ''), $templateType, 'pdf');
             $pdo->beginTransaction();
             $currentQuery = $pdo->prepare('SELECT * FROM waste_trips WHERE id=? AND deleted_at IS NULL FOR UPDATE');
@@ -162,23 +213,24 @@ final class LogistContractService
         }
     }
 
-    public static function get(PDO $pdo, int $id, int $userId, bool $owner): array
+    public static function get(PDO $pdo, int $id, int $userId, bool $owner, ?string $issuerScope = null): array
     {
         $stmt = $pdo->prepare('SELECT c.*,u.full_name AS logist_name FROM logist_contracts c LEFT JOIN users u ON u.id=c.created_by_user_id WHERE c.id=? LIMIT 1');
         $stmt->execute([$id]);
         $row = $stmt->fetch(PDO::FETCH_ASSOC);
         if (!$row || (!$owner && (int)$row['created_by_user_id'] !== $userId)) throw new RuntimeException('Договор не найден.');
         $row['snapshot'] = self::decodeSnapshot($row);
+        if ($issuerScope !== null && self::issuer($row) !== $issuerScope) throw new RuntimeException('Договор не найден.');
         return $row;
     }
 
     public static function versions(PDO $pdo, array $row, int $userId, bool $owner): array
     {
-        $sql = 'SELECT id,version_no,status,review_reason,created_at FROM logist_contracts WHERE trip_id=? AND contract_type=?';
+        $sql = 'SELECT id,version_no,status,review_reason,created_at FROM logist_contracts WHERE trip_id=? AND contract_type=? AND COALESCE(JSON_UNQUOTE(JSON_EXTRACT(snapshot_json,\'$.logist_contract.issuer\')),\'planex\')=?';
         if (!$owner) $sql .= ' AND created_by_user_id=' . (int)$userId;
         $sql .= ' ORDER BY version_no DESC';
         $stmt = $pdo->prepare($sql);
-        $stmt->execute([(int)$row['trip_id'],(string)$row['contract_type']]);
+        $stmt->execute([(int)$row['trip_id'],(string)$row['contract_type'],self::issuer($row)]);
         return $stmt->fetchAll(PDO::FETCH_ASSOC);
     }
 
@@ -193,8 +245,11 @@ final class LogistContractService
             $q->execute([$id]);
             $row = $q->fetch(PDO::FETCH_ASSOC);
             if (!$row || $row['status'] !== 'pending') throw new RuntimeException('Договор уже рассмотрен или не найден.');
-            $latest = $pdo->prepare('SELECT MAX(id) FROM logist_contracts WHERE trip_id=? AND contract_type=?');
-            $latest->execute([(int)$row['trip_id'],(string)$row['contract_type']]);
+            $issuerQuery = $pdo->prepare('SELECT COALESCE(JSON_UNQUOTE(JSON_EXTRACT(snapshot_json,\'$.logist_contract.issuer\')),\'planex\') FROM logist_contracts WHERE id=?');
+            $issuerQuery->execute([$id]);
+            $issuer = (string)$issuerQuery->fetchColumn();
+            $latest = $pdo->prepare('SELECT MAX(id) FROM logist_contracts WHERE trip_id=? AND contract_type=? AND COALESCE(JSON_UNQUOTE(JSON_EXTRACT(snapshot_json,\'$.logist_contract.issuer\')),\'planex\')=?');
+            $latest->execute([(int)$row['trip_id'],(string)$row['contract_type'],$issuer]);
             if ((int)$latest->fetchColumn() !== $id) throw new RuntimeException('Этот договор заменён новой версией.');
             $pdo->prepare('UPDATE logist_contracts SET status=?,review_reason=?,reviewed_by_user_id=?,reviewed_at=NOW() WHERE id=?')
                 ->execute([$decision,$decision === 'rejected' ? $reason : null,$reviewer,$id]);

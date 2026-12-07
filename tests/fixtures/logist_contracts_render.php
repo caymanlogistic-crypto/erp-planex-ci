@@ -3,12 +3,13 @@ declare(strict_types=1);
 $config = require dirname(__DIR__, 2).'/bootstrap/app.php';
 require BASE_PATH.'/app/Support/entrypoint_dependencies.php';
 $owner = ($argv[1] ?? '') === 'owner';
-$_SERVER['REQUEST_URI'] = $owner ? '/company/document-generator/logist-contracts' : '/company/logistics/contracts';
+$mgViewer = ($argv[1] ?? '') === 'mg';
+$_SERVER['REQUEST_URI'] = $mgViewer ? '/company/document-generator/logist-contracts/mg' : ($owner ? '/company/document-generator/logist-contracts' : '/company/logistics/contracts');
 $_SERVER['SCRIPT_NAME'] = '/index.php';
-$_SESSION = ['role_code'=>$owner ? 'company_owner' : 'logist','company_id'=>7,'user_id'=>11,'account_id'=>3,'user_name'=>'Карина Г.','membership_id'=>11];
+$_SESSION = ['role_code'=>$owner ? 'company_owner' : ($mgViewer ? 'custom_role' : 'logist'),'company_id'=>7,'user_id'=>11,'account_id'=>3,'user_name'=>'Карина Г.','membership_id'=>11];
 App\Security\AccessRuntime::setCurrent($owner
     ? App\Security\EffectiveAccess::systemOwner(11,7,array_column(App\Security\PageRegistry::companyPages(),'key'))
-    : App\Security\EffectiveAccess::member(11,7,['company.logistics.contracts'=>true],[], 'logist'));
+    : App\Security\EffectiveAccess::member(11,7,[$mgViewer ? 'company.documents.logist_contracts_mg' : 'company.logistics.contracts'=>true],[], $mgViewer ? 'custom_role' : 'logist'));
 $company = ['id'=>7,'name'=>'ООО «ПЛАНЭКС»','status'=>'active'];
 $db = new class([]) extends App\Core\Database { public function connection(): PDO { throw new RuntimeException('Fixture has no database'); } };
 $pageTitle='Договоры логистов'; $pageContext=$owner?'Генератор договоров':'Логисты';
@@ -42,6 +43,10 @@ if (($argv[2] ?? '') === 'many') {
         $row=$rows[1]; $row['id']=$i; $row['business_id']=500+$i; $row['snapshot']['trip']['comment']='Сборный рейс '.$i;
         $rows[]=$row;
     }
+}
+if ($mgViewer) {
+    $rows = [$rows[0]];
+    $rows[0]['snapshot']['logist_contract']['issuer'] = 'mg_logistic';
 }
 ob_start(); require BASE_PATH.'/app/View/pages/company_logist_contracts.php'; $content=ob_get_clean();
 require BASE_PATH.'/app/View/layouts/main.php';

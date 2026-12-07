@@ -78,6 +78,7 @@ final class PageRegistry
             self::definition('company.documents.create', 'Создать документ', 'Операции', 'Генератор договоров', 110, '/company/document-generator'),
             self::definition('company.documents.history', 'История документов', 'Операции', 'Генератор договоров', 120, '/company/document-generator/history'),
             self::definition('company.documents.logist_contracts', 'Договоры логистов', 'Операции', 'Генератор договоров', 125, '/company/document-generator/logist-contracts', badgeProvider: 'logist_contracts_pending', badgeDisplay: 'self_parent', ownerOnly: true),
+            self::definition('company.documents.logist_contracts_mg', 'Договоры логистов МГ', 'Операции', 'Генератор договоров', 126, '/company/document-generator/logist-contracts/mg'),
             self::definition('company.documents.templates', 'Шаблоны договоров', 'Операции', 'Генератор договоров', 130, '/company/document-generator/templates'),
             self::definition('company.max_messages', 'Сообщения MAX', 'Операции', '', 140, '/company/max/messages', navVisible: false, grantable: false, ownerOnly: true),
             self::definition('company.contractors', 'Подрядчики', 'Справочники', '', 200, '/company/contractors'),
