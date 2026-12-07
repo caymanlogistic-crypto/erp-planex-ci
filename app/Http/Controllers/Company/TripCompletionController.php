@@ -221,23 +221,12 @@ final class TripCompletionController
         try {
             if (!preg_match('/^[1-9][0-9]{0,9}$/D',$companyId)) throw new DomainException('Ссылка недействительна.');
             $file=(new TripReviewPackageStore((int)$companyId))->download($token);
-            $stream=fopen($file['path'],'rb');
-            if ($stream===false) throw new DomainException('Комплект недоступен.');
-            if (session_status()===PHP_SESSION_ACTIVE) session_write_close();
-            if (function_exists('set_time_limit')) @set_time_limit(0);
             header('Cache-Control: private, no-store');
             header('X-Robots-Tag: noindex, nofollow');
             header('Content-Type: application/zip');
             header('Content-Length: '.$file['size']);
             header("Content-Disposition: attachment; filename*=UTF-8''".rawurlencode($file['name']));
-            try {
-                while (!feof($stream) && !connection_aborted()) {
-                    $chunk=fread($stream,1024*1024);
-                    if ($chunk===false || $chunk==='') break;
-                    echo $chunk;
-                    flush();
-                }
-            } finally { fclose($stream); }
+            $this->streamDownload($file['path']);
         } catch (Throwable) {
             if (!headers_sent()) {
                 http_response_code(404);header('Content-Type: text/plain; charset=utf-8');
@@ -347,7 +336,7 @@ final class TripCompletionController
                 header("Content-Security-Policy: frame-ancestors 'self'; base-uri 'self'; form-action 'self'");
             }
             header("Content-Disposition: {$disposition}; filename*=UTF-8''".rawurlencode(DocumentService::safeDownloadName((string)$document['download_name'])));
-            readfile($path);
+            $this->streamDownload($path);
         } catch (Throwable) { http_response_code(404);header('Content-Type: text/plain; charset=utf-8');echo 'Файл не найден.'; }
     }
 
@@ -357,7 +346,7 @@ final class TripCompletionController
         try {
             [, $service]=$this->context();$this->assertReady($service);$trip=$this->visibleTrip($service,(int)$tripId);$path=$service->xlsx($trip);
             header('Content-Type: application/vnd.openxmlformats-officedocument.spreadsheetml.sheet');header('Content-Length: '.filesize($path));
-            header("Content-Disposition: attachment; filename*=UTF-8''".rawurlencode('Рейс_'.$trip['business_id'].'_сводный_отчет.xlsx'));readfile($path);
+            header("Content-Disposition: attachment; filename*=UTF-8''".rawurlencode('Рейс_'.$trip['business_id'].'_сводный_отчет.xlsx'));$this->streamDownload($path);
         } catch (Throwable) { http_response_code(404);header('Content-Type: text/plain; charset=utf-8');echo 'Отчёт недоступен.'; }
         finally { if (is_string($path) && is_file($path)) @unlink($path); }
     }
@@ -368,9 +357,31 @@ final class TripCompletionController
         try {
             [, $service]=$this->context();$this->assertReady($service);$trip=$this->visibleTrip($service,(int)$tripId);$path=$service->package($trip);
             header('Content-Type: application/zip');header('Content-Length: '.filesize($path));
-            header("Content-Disposition: attachment; filename*=UTF-8''".rawurlencode('Рейс_'.$trip['business_id'].'_ТН_и_отчет.zip'));readfile($path);
+            header("Content-Disposition: attachment; filename*=UTF-8''".rawurlencode('Рейс_'.$trip['business_id'].'_ТН_и_отчет.zip'));$this->streamDownload($path);
         } catch (Throwable) { http_response_code(404);header('Content-Type: text/plain; charset=utf-8');echo 'Архив недоступен.'; }
         finally { if (is_string($path) && is_file($path)) @unlink($path); }
+    }
+
+    private function streamDownload(string $path): void
+    {
+        $stream=@fopen($path,'rb');
+        if ($stream===false) throw new DomainException('Файл недоступен.');
+        try {
+            if (session_status()===PHP_SESSION_ACTIVE) session_write_close();
+            // The entrypoint installs HTML rewriting buffers. A binary response
+            // must bypass them or a large ZIP consumes the PHP memory limit.
+            while (ob_get_level()>0) {
+                if (!@ob_end_clean()) throw new \RuntimeException('Не удалось отключить буфер вывода файла.');
+            }
+            if (function_exists('set_time_limit')) @set_time_limit(0);
+            while (!feof($stream) && !connection_aborted()) {
+                $chunk=fread($stream,1024*1024);
+                if ($chunk===false) throw new \RuntimeException('Не удалось прочитать файл для скачивания.');
+                if ($chunk==='') break;
+                echo $chunk;
+                flush();
+            }
+        } finally { fclose($stream); }
     }
 
     /** @return array{0:array<string,mixed>,1:TripCompletionService,2:int,3:string,4:int} */

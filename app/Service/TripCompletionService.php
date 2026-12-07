@@ -493,12 +493,24 @@ final class TripCompletionService
         if (!class_exists(ZipArchive::class)) throw new RuntimeException('На сервере недоступно создание ZIP.');
         $path=tempnam(sys_get_temp_dir(),'trip_completion_'); if ($path===false) throw new RuntimeException('Не удалось подготовить архив.');
         $zip=new ZipArchive(); if ($zip->open($path,ZipArchive::OVERWRITE)!==true) { @unlink($path); throw new RuntimeException('Не удалось создать архив.'); }
-        $report=$this->xlsx($trip);
-        $zip->addFile($report,'Рейс_'.$trip['business_id'].'_сводный_отчет.xlsx');
-        foreach ($trip['requests'] as $request) foreach ($request['documents'] as $document) {
-            try { $zip->addFile($this->absoluteDocumentPath($document),(string)$document['download_name']); } catch (Throwable) {}
-        }
-        $zip->close();@unlink($report);return $path;
+        $report=null;
+        try {
+            $report=$this->xlsx($trip);
+            if (!$zip->addFile($report,'Рейс_'.$trip['business_id'].'_сводный_отчет.xlsx')) {
+                throw new RuntimeException('Не удалось добавить отчёт в архив.');
+            }
+            foreach ($trip['requests'] as $request) foreach ($request['documents'] as $document) {
+                if (!$zip->addFile($this->absoluteDocumentPath($document),(string)$document['download_name'])) {
+                    throw new RuntimeException('Не удалось добавить документ в архив.');
+                }
+            }
+            if (!$zip->close()) throw new RuntimeException('Не удалось завершить архив.');
+            return $path;
+        } catch (Throwable $exception) {
+            @$zip->close();
+            @unlink($path);
+            throw $exception;
+        } finally { if (is_string($report)) @unlink($report); }
     }
 
     /** @return array{business_id:int|string,zayavka_id:string} */
