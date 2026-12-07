@@ -349,9 +349,9 @@
       "semantic_class": "IMPLEMENTATION",
       "truth_status": "VERIFIED",
       "criticality": "CRITICAL",
-      "verified_sha": "c7a51849b2925af490468871b4f3bec415626f17",
-      "evidence": "https://github.com/caymanlogistic-crypto/erp-planex-ci/blob/c7a51849b2925af490468871b4f3bec415626f17/tests/trip_completion_browser_test.mjs",
-      "verification_note": "2026-11-04: OWNER requested zoom in the registrar scan preview. WebP/JPEG/PNG/TIFF images now zoom by mouse wheel up to 4x within the scrollable desktop dialog; PDF retains native browser viewer zoom controls. Local Chromium verified zoom in/out and reviewer-mode regression. Phone behavior and document data were unchanged.",
+      "verified_sha": "a1f3d22d1d80e70ac15ba6da255ad1301ee76c34",
+      "evidence": "https://github.com/caymanlogistic-crypto/erp-planex-ci/blob/a1f3d22d1d80e70ac15ba6da255ad1301ee76c34/tests/trip_completion_stream_test.php",
+      "verification_note": "2026-12-07: Binary trip downloads bypass HTML output buffers and stream in bounded chunks; ZIP creation checks each entry and close result. Local 48 MB stream under a 32 MB PHP memory limit passed byte-for-byte, as did the trip completion contract and isolated MySQL package test. Production deployment and read-only download verification are pending.",
       "owning_paths": [
         "app/Service/TripDocument*.php",
         "app/Service/TripCompletionService.php",
