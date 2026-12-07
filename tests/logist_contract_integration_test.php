@@ -123,4 +123,16 @@ check((int)$equalCost['id'] > 0
     && (int)$pdo->query('SELECT route_executor_id FROM waste_trips WHERE id=1')->fetchColumn() === 1
     && (int)$pdo->query('SELECT id FROM waste_trip_carrier_payments WHERE waste_trip_id=1')->fetchColumn() === $paymentId,
     'existing matching trip cost keeps its payment row while assigning the executor');
+$mg = \App\Service\LogistContractService::create($pdo,$company,$companyId,101,'logist',$actor,array_replace($input,['issuer'=>'mg_logistic']));
+check(($mg['snapshot']['company']['inn'] ?? '') === '6685231046'
+    && ($mg['snapshot']['company']['bank_account'] ?? '') === '40702810801020003650'
+    && ($mg['snapshot']['company']['director_full_name'] ?? '') === 'Кушнарева Наталья Юрьевна',
+    'MG contract uses the supplied company card');
+check(($mg['snapshot']['document']['number'] ?? '') === 'А-463'
+    && ($mg['snapshot']['logist_contract']['issuer'] ?? '') === 'mg_logistic', 'MG has its own issuer and contract prefix');
+check(file_get_contents(\App\Service\LogistContractService::pdfPath($mg,$companyId),false,null,0,5) === '%PDF-', 'MG unsigned PDF generated');
+check(array_column(\App\Service\LogistContractService::list($pdo,102,true,'mg_logistic'),'id') === [(int)$mg['id']], 'MG viewer sees all MG contracts');
+rejects(static fn()=>\App\Service\LogistContractService::get($pdo,(int)$first['id'],102,true,'mg_logistic'), 'MG viewer cannot open Planex contract by direct id');
+check(count(\App\Service\LogistContractService::versions($pdo,$mg,102,true)) === 1, 'MG history excludes Planex versions');
+rejects(static fn()=>\App\Service\LogistContractService::create($pdo,$company,$companyId,101,'logist',$actor,array_replace($input,['issuer'=>'unknown'])), 'unknown issuer rejected');
 echo "LOGIST_CONTRACT_IMMUTABLE_PDF_REVIEW=PASS\n";

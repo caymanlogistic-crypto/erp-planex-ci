@@ -25,6 +25,9 @@ require_once base_path('app/Http/Controllers/Company/LogistContractController.ph
 $logistContractController = new \App\Http\Controllers\Company\LogistContractController($config, $db);
 $router->get('/company/logistics/contracts', [$logistContractController, 'index'], 'company.logistics.contracts');
 $router->get('/company/document-generator/logist-contracts', [$logistContractController, 'ownerIndex'], 'company.documents.logist_contracts');
+$router->get('/company/document-generator/logist-contracts/mg', [$logistContractController, 'mgIndex'], 'company.documents.logist_contracts_mg');
+$router->get('/company/document-generator/logist-contracts/mg/{id}', [$logistContractController, 'mgDetail'], 'company.documents.logist_contracts_mg');
+$router->get('/company/document-generator/logist-contracts/mg/{id}/download', [$logistContractController, 'mgDownload'], 'company.documents.logist_contracts_mg');
 $router->post('/company/logistics/contracts/prepare', [$logistContractController, 'prepare'], 'company.logistics.contracts');
 $router->post('/company/logistics/contracts/create', [$logistContractController, 'create'], 'company.logistics.contracts');
 $router->get('/company/logistics/contracts/{id}', [$logistContractController, 'detail'], 'company.logistics.contracts');

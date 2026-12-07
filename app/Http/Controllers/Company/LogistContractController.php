@@ -19,18 +19,20 @@ final class LogistContractController
 
     public function index(): void { $this->page(false); }
     public function ownerIndex(): void { $this->page(true); }
+    public function mgIndex(): void { $this->page(false, true); }
 
-    private function page(bool $owner): void
+    private function page(bool $owner, bool $mgViewer = false): void
     {
         $this->allow($owner);
-        $pageTitle = 'Договоры логистов';
-        $pageContext = $owner ? 'Генератор договоров' : 'Логисты';
+        $pageTitle = $mgViewer ? 'Договоры логистов МГ' : 'Договоры логистов';
+        $pageContext = ($owner || $mgViewer) ? 'Генератор договоров' : 'Логисты';
         $rows = [];
         $formError = null;
         try {
             [, $pdo, , $userId] = $this->context();
             $this->requireSchema($pdo);
-            $rows = LogistContractService::list($pdo, $userId, $owner);
+            $rows = LogistContractService::list($pdo, $userId, $owner || $mgViewer,
+                $mgViewer ? LogistContractService::ISSUER_MG : null);
         } catch (Throwable $error) {
             $formError = $error->getMessage();
         }
@@ -89,11 +91,22 @@ final class LogistContractController
 
     public function detail(string $id): void
     {
+        $this->detailScoped($id, false);
+    }
+
+    public function mgDetail(string $id): void
+    {
+        $this->detailScoped($id, true);
+    }
+
+    private function detailScoped(string $id, bool $mgViewer): void
+    {
         try {
-            $this->allow(false);
+            if (!$mgViewer) $this->allow(false);
             [, $pdo, , $userId, $role] = $this->context();
-            $owner = $role === 'company_owner' || AccessControlService::isEffectiveSystemOwner();
-            $row = LogistContractService::get($pdo, (int)$id, $userId, $owner);
+            $owner = $mgViewer || $role === 'company_owner' || AccessControlService::isEffectiveSystemOwner();
+            $row = LogistContractService::get($pdo, (int)$id, $userId, $owner,
+                $mgViewer ? LogistContractService::ISSUER_MG : null);
             $this->json(['ok'=>true,'row'=>$row,'versions'=>LogistContractService::versions($pdo,$row,$userId,$owner)]);
         } catch (Throwable $error) {
             $this->json(['ok'=>false,'message'=>$error->getMessage()], 404);
@@ -102,11 +115,22 @@ final class LogistContractController
 
     public function download(string $id): void
     {
+        $this->downloadScoped($id, false);
+    }
+
+    public function mgDownload(string $id): void
+    {
+        $this->downloadScoped($id, true);
+    }
+
+    private function downloadScoped(string $id, bool $mgViewer): void
+    {
         try {
-            $this->allow(false);
+            if (!$mgViewer) $this->allow(false);
             [, $pdo, $companyId, $userId, $role] = $this->context();
-            $owner = $role === 'company_owner' || AccessControlService::isEffectiveSystemOwner();
-            $row = LogistContractService::get($pdo, (int)$id, $userId, $owner);
+            $owner = $mgViewer || $role === 'company_owner' || AccessControlService::isEffectiveSystemOwner();
+            $row = LogistContractService::get($pdo, (int)$id, $userId, $owner,
+                $mgViewer ? LogistContractService::ISSUER_MG : null);
             $path = LogistContractService::pdfPath($row, $companyId);
             header('Content-Type: application/pdf');
             header('Content-Length: ' . filesize($path));

@@ -11,7 +11,7 @@ import {assertRegistryVisualContract,assertRegistryDataContract,assertRegistryTa
 const require=createRequire(import.meta.url), {chromium}=require(process.env.PLANEX_PLAYWRIGHT_MODULE||'playwright');
 const root=path.resolve(path.dirname(fileURLToPath(import.meta.url)),'..');
 const render=(role,many=false)=>execFileSync(process.env.PLANEX_PHP||'php',[path.join(root,'tests/fixtures/logist_contracts_render.php'),role,...(many?['many']:[])],{encoding:'utf8'});
-const html={owner:render('owner'),logist:render('logist'),long:render('logist',true)};
+const html={owner:render('owner'),logist:render('logist'),mg:render('mg'),long:render('logist',true)};
 const server=http.createServer((req,res)=>{
   const url=new URL(req.url,'http://localhost');
   if(url.pathname.startsWith('/assets/')){
@@ -19,7 +19,7 @@ const server=http.createServer((req,res)=>{
     if(!file.startsWith(path.join(root,'public','assets')+path.sep)){res.statusCode=403;res.end();return;}
     res.setHeader('Content-Type',file.endsWith('.css')?'text/css':file.endsWith('.woff2')?'font/woff2':'text/javascript');res.end(readFileSync(file));return;
   }
-  res.setHeader('Content-Type','text/html; charset=utf-8');res.end(html[url.searchParams.has('many')?'long':url.searchParams.get('role')==='owner'?'owner':'logist']);
+  res.setHeader('Content-Type','text/html; charset=utf-8');res.end(html[url.searchParams.has('many')?'long':url.searchParams.get('role')==='owner'?'owner':url.searchParams.get('role')==='mg'?'mg':'logist']);
 });
 await new Promise(resolve=>server.listen(0,'127.0.0.1',resolve));
 const browser=await chromium.launch({headless:true,...(process.env.PLANEX_BROWSER_BINARY?{executablePath:process.env.PLANEX_BROWSER_BINARY}:{})});
@@ -45,8 +45,8 @@ try{
     await assertRegistryDataContract(page,'logist-contracts');
     if(role==='logist') await assertRegistryTableState(page,'logist-contracts','initial',{runtime:true});
     const rows=[
-      {id:2,cells:[['#463','Версия 2','На согласовании'],['Вывоз отходов: Кемерово — Воск…','Аренда'],['03.11.2026'],['ООО «СибТранс»'],['Орлов Алексей Петрович'],['185000 ₽'],['Без НДС'],...(role==='owner'?[['Карина Г.']]:[])]},
-      {id:1,cells:[['#459','Версия 1','Согласован'],['Сборный рейс: Томск — Новосиби…','Аренда'],['29.10.2026'],['ИП Кузнецов'],['Кузнецов Павел Андреевич'],['92000 ₽'],['Без НДС'],...(role==='owner'?[['Карина Г.']]:[])]},
+      {id:2,cells:[['#463','ПЛАНЭКС','Версия 2','На согласовании'],['Вывоз отходов: Кемерово — Воск…','Аренда'],['03.11.2026'],['ООО «СибТранс»'],['Орлов Алексей Петрович'],['185000 ₽'],['Без НДС'],...(role==='owner'?[['Карина Г.']]:[])]},
+      {id:1,cells:[['#459','ПЛАНЭКС','Версия 1','Согласован'],['Сборный рейс: Томск — Новосиби…','Аренда'],['29.10.2026'],['ИП Кузнецов'],['Кузнецов Павел Андреевич'],['92000 ₽'],['Без НДС'],...(role==='owner'?[['Карина Г.']]:[])]},
     ];
     await assertRegistryRows(page,{rowSelector:'[data-registry-row-id]',rows},`logist-contracts ${role} ${width}`);
     await assertRegistrySearch(page,{rowSelector:'[data-registry-row-id]',probes:[{query:'СибТранс',ids:[2]},{query:'459',ids:[1]}],resolveActual:async p=>p.locator('[data-registry-row-id]').evaluateAll(items=>items.map(item=>item.dataset.registryRowId).sort())},`logist-contracts ${role} ${width}`);
@@ -89,6 +89,9 @@ try{
   });
   await executorPage.goto(`${origin}/company/logistics/contracts?role=logist`);
   await executorPage.locator('[data-create]').click();
+  assert.equal(await executorPage.locator('[name="issuer"]:checked').inputValue(),'planex');
+  await executorPage.locator('.radio-item').filter({hasText:'МГ ЛОГИСТИК'}).click();
+  assert.equal(await executorPage.locator('[name="issuer"]:checked').inputValue(),'mg_logistic');
   await executorPage.locator('#lc-trip').fill('#420 — Ставрополь');
   assert.match(await executorPage.locator('#lc-executor').inputValue(),/В222ВВ77.*#22$/);
   await executorPage.locator('#lc-rate').fill('150000');
@@ -101,6 +104,16 @@ try{
   await executorPage.locator('[data-form] [type="submit"]').click();
   assert.deepEqual(submitted,['22','22'],'manual duplicate choice must submit its own ID');
   await executorPage.close();
+  const mgPage=await browser.newPage({viewport:{width:1280,height:900}});
+  await mgPage.route('**/company/document-generator/logist-contracts/mg/2',route=>route.fulfill({contentType:'application/json',body:JSON.stringify({ok:true,row:{id:2,trip_id:1,business_id:463,contract_type:'lease',version_no:2,status:'pending',logist_name:'Карина Г.',snapshot:{logist_contract:{issuer:'mg_logistic'},parameters:{start_date:'2026-11-03',finish_date:'2026-11-10',price:'185000',vat_mode:'Без НДС'}}},versions:[]})}));
+  await mgPage.goto(`${origin}/company/document-generator/logist-contracts/mg?role=mg`);
+  assert.equal(await mgPage.locator('[data-create]').count(),0,'MG viewer cannot create');
+  assert.equal(await mgPage.locator('[data-rows] tr[data-id]').count(),1,'MG viewer sees only MG fixture');
+  await mgPage.locator('[data-rows] tr[data-id="2"]').dblclick();
+  assert.equal(await mgPage.locator('[data-detail] [data-edit]').count(),0,'MG viewer cannot edit');
+  assert.equal(await mgPage.locator('[data-detail] [data-approve]').count(),0,'MG viewer cannot approve');
+  assert.match(await mgPage.locator('[data-detail] a[href$="/mg/2/download"]').getAttribute('href'),/\/mg\/2\/download$/);
+  await mgPage.close();
   console.log('REGISTRY_RUNTIME_PAGE=logist-contracts');
   console.log('LOGIST_CONTRACTS_BROWSER=PASS');
 }finally{await browser.close();server.close();}

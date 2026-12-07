@@ -13,7 +13,7 @@ final class LogistContractPdfService
     private const SEAL = 'resources/document-signatures/planex-seal.png';
     private const SIGNATURE = 'resources/document-signatures/planex-signature.png';
 
-    public static function render(string $template, array $values, array $requests, string $output): void
+    public static function render(string $template, array $values, array $requests, string $output, bool $signedByPlanex = true): void
     {
         $dir = dirname($output);
         if (!is_dir($dir) && !mkdir($dir, 0775, true) && !is_dir($dir)) throw new RuntimeException('Не удалось создать каталог PDF.');
@@ -22,7 +22,8 @@ final class LogistContractPdfService
         $decorated = $working . DIRECTORY_SEPARATOR . 'template.docx';
         $docx = $working . DIRECTORY_SEPARATOR . 'contract.docx';
         try {
-            self::decorateTemplate($template, $decorated);
+            if ($signedByPlanex) self::decorateTemplate($template, $decorated);
+            elseif (!copy($template, $decorated)) throw new RuntimeException('Не удалось подготовить шаблон договора МГ Логистик.');
             DocumentTemplateService::render($decorated, $docx, $values, $requests);
             self::convert($docx, $working);
             $pdf = $working . DIRECTORY_SEPARATOR . 'contract.pdf';
