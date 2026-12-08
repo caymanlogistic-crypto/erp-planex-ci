@@ -84,7 +84,15 @@ $pdo->exec("INSERT INTO max_chats(id,bot_id,chat_id,name,max_title,chat_type,max
     'message_format'=>'plain','notify'=>1,
 ],102);
 $pdo->exec("UPDATE max_chats SET max_status='removed' WHERE id=1");
+$restrictedScopes = $scopes;
+foreach (['contractor','driver','vehicle_unit'] as $entity) $restrictedScopes[$entity] = 'none';
+$restrictedAccess = \App\Security\EffectiveAccess::member(1,$companyId,['company.logistics.contracts'=>true],$restrictedScopes,'logist');
+\App\Security\AccessRuntime::setCurrent($restrictedAccess);
+check(\App\Service\DocumentGeneratorService::listAccessibleExecutors($pdo,101,'logist') === [], 'restricted manager cannot browse crew catalog');
+check(array_column(\App\Service\LogistContractService::executors($pdo,101,'logist',$actor),'crew_id') === [1], 'assigned trip still offers its driver to manager');
 $second = \App\Service\LogistContractService::create($pdo,$company,$companyId,101,'logist',$actor,array_replace($input,['price'=>'190000']));
+check(\App\Security\AccessRuntime::current() === $restrictedAccess, 'assigned executor access restores manager scope');
+\App\Security\AccessRuntime::setCurrent($logistAccess);
 check((int)$second['version_no'] === 2 && (int)$second['id'] !== (int)$first['id'], 'new version appended');
 check((string)$pdo->query('SELECT amount FROM waste_trip_carrier_payments WHERE waste_trip_id=1')->fetchColumn() === '185000.00', 'new contract version does not silently rewrite trip cost when executor is already assigned');
 check(str_contains((string)$second['notification_warning'], 'Выбранная группа или бот MAX неактивны.'), 'configured event selects group despite its unrelated ERP and MAX titles');
