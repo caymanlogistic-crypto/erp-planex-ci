@@ -63,7 +63,7 @@ final class LogistContractController
             DocumentGeneratorService::seedDefaultTemplates($pdo, $companyId, 0, 'system');
             $actor = ['user_id'=>$userId,'role_code'=>$role];
             $trips = LogistContractService::trips($pdo, $actor);
-            $executors = LogistContractService::executors($pdo, $userId, $role);
+            $executors = LogistContractService::executors($pdo, $userId, $role, $actor);
             $_SESSION['logist_contract_prepared_at'] = time();
             $this->json(['ok'=>true,'trips'=>$trips,'executors'=>$executors,'sync'=>$result]);
         } catch (Throwable $error) {

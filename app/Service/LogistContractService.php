@@ -94,9 +94,22 @@ final class LogistContractService
         }));
     }
 
-    public static function executors(PDO $pdo, int $userId, string $role): array
+    public static function executors(PDO $pdo, int $userId, string $role, array $actor): array
     {
-        return DocumentGeneratorService::listAccessibleExecutors($pdo, $userId, $role);
+        $rows = DocumentGeneratorService::listAccessibleExecutors($pdo, $userId, $role);
+        $known = array_fill_keys(array_map(static fn(array $row): int => (int)$row['crew_id'], $rows), true);
+        // A manager may contract an assigned trip even when the crew's component
+        // records belong to another employee. Only add crews of their own trips.
+        foreach (self::trips($pdo, $actor) as $trip) {
+            $crewId = (int)($trip['route_executor_id'] ?? 0);
+            if ($crewId <= 0 || isset($known[$crewId])) continue;
+            $assigned = self::withAssignedExecutorScope($role,
+                static fn(): ?array => DocumentGeneratorService::loadAccessibleExecutor($pdo, $crewId, $userId, $role));
+            if ($assigned === null) continue;
+            $rows[] = $assigned;
+            $known[$crewId] = true;
+        }
+        return $rows;
     }
 
     public static function create(PDO $pdo, array $company, int $companyId, int $userId, string $role, array $actor, array $input): array
@@ -120,8 +133,14 @@ final class LogistContractService
         $crew = (int)($trip['route_executor_id'] ?? 0);
         $chosen = (int)($input['route_executor_id'] ?? 0);
         if ($crew > 0 && $chosen !== $crew) throw new RuntimeException('Исполнитель рейса изменился. Откройте форму заново.');
+        $assignedCrew = $crew > 0;
         if ($crew <= 0) $crew = $chosen;
-        if ($crew <= 0 || DocumentGeneratorService::loadAccessibleExecutor($pdo, $crew, $userId, $role) === null) {
+        if ($crew <= 0) throw new RuntimeException('Выберите действующего исполнителя рейса.');
+        $executor = $assignedCrew
+            ? self::withAssignedExecutorScope($role,
+                static fn(): ?array => DocumentGeneratorService::loadAccessibleExecutor($pdo, $crew, $userId, $role))
+            : DocumentGeneratorService::loadAccessibleExecutor($pdo, $chosen, $userId, $role);
+        if ($executor === null) {
             throw new RuntimeException('Выберите действующего исполнителя рейса.');
         }
         $start = self::startDate($trip);
@@ -142,7 +161,10 @@ final class LogistContractService
         if (!$template) throw new RuntimeException('Актуальный шаблон договора не найден.');
         $params = ['contract_date'=>$start,'start_date'=>$start,'finish_date'=>$finish,'price'=>$price,'vat_mode'=>$vat];
         $contractCompany = $issuer === self::ISSUER_MG ? array_replace($company, self::mgCompany()) : $company;
-        $prepared = self::withTripReadScope($role, static fn(): array => DocumentGeneratorService::prepareFromTrip($pdo, $contractCompany, $companyId, $userId, $role, (int)$template['id'], $tripId, $params, null, $crew));
+        $prepared = $assignedCrew
+            ? self::withAssignedExecutorScope($role, static fn(): array => self::withTripReadScope($role,
+                static fn(): array => DocumentGeneratorService::prepareFromTrip($pdo, $contractCompany, $companyId, $userId, $role, (int)$template['id'], $tripId, $params, null, $crew)))
+            : self::withTripReadScope($role, static fn(): array => DocumentGeneratorService::prepareFromTrip($pdo, $contractCompany, $companyId, $userId, $role, (int)$template['id'], $tripId, $params, null, $crew));
         if (!($prepared['ok'] ?? false)) throw new RuntimeException(implode(' ', $prepared['errors'] ?? ['Договор не прошёл проверку.']));
         $businessId = (int)($trip['business_id'] ?? 0);
         if ($issuer === self::ISSUER_MG) {
@@ -309,6 +331,26 @@ final class LogistContractService
         $scopes = [];
         foreach (['client','contractor','vehicle_unit','driver','linear_trip','waste_trip'] as $entity) {
             $scopes[$entity] = $entity === 'waste_trip' ? EffectiveAccess::SCOPE_ALL : $access->dataScope($entity);
+        }
+        AccessRuntime::setCurrent(EffectiveAccess::member(
+            (int)$access->membershipId(), (int)$access->companyId(),
+            ['company.logistics.contracts'=>true], $scopes, $role
+        ));
+        try {
+            return $read();
+        } finally {
+            AccessRuntime::setCurrent($access);
+        }
+    }
+
+    private static function withAssignedExecutorScope(string $role, callable $read): mixed
+    {
+        if (!self::isLogist($role)) return $read();
+        $access = AccessRuntime::current();
+        $scopes = [];
+        foreach (['client','contractor','vehicle_unit','driver','linear_trip','waste_trip'] as $entity) {
+            $scopes[$entity] = in_array($entity, ['contractor','vehicle_unit','driver'], true)
+                ? EffectiveAccess::SCOPE_ALL : $access->dataScope($entity);
         }
         AccessRuntime::setCurrent(EffectiveAccess::member(
             (int)$access->membershipId(), (int)$access->companyId(),
