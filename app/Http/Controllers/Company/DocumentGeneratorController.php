@@ -40,7 +40,7 @@ final class DocumentGeneratorController
             $this->assertCsrf();
             [$company, $localPdo, $companyId, $userId, $role] = $this->companyContext();
             $this->requireSchema($localPdo);
-            DocumentGeneratorService::seedDefaultTemplates($localPdo, $companyId, 0, 'system');
+            DocumentGeneratorService::seedDefaultTemplates($localPdo, $companyId, 0, 'system', (string)($company['inn'] ?? ''), (string)($company['kpp'] ?? ''));
             $mode = $this->generatorMode($_POST);
             if ($this->isClientPackageMode($mode)) {
                 $prepared = DocumentGeneratorService::prepareClientPackage(
@@ -192,7 +192,7 @@ final class DocumentGeneratorController
         try {
             [$company, $localPdo, $companyId] = $this->companyContext();
             $this->requireSchema($localPdo);
-            DocumentGeneratorService::seedDefaultTemplates($localPdo, $companyId, 0, 'system');
+            DocumentGeneratorService::seedDefaultTemplates($localPdo, $companyId, 0, 'system', (string)($company['inn'] ?? ''), (string)($company['kpp'] ?? ''));
             $templates = DocumentGeneratorService::listTemplates($localPdo, false);
             foreach ($templates as $template) {
                 $versionsByTemplate[(int)$template['id']] = DocumentGeneratorService::listTemplateVersions($localPdo, (int)$template['id']);
@@ -297,7 +297,7 @@ final class DocumentGeneratorController
         try {
             [$company, $localPdo, $companyId, $userId, $role] = $this->companyContext();
             $this->requireSchema($localPdo);
-            DocumentGeneratorService::seedDefaultTemplates($localPdo, $companyId, 0, 'system');
+            DocumentGeneratorService::seedDefaultTemplates($localPdo, $companyId, 0, 'system', (string)($company['inn'] ?? ''), (string)($company['kpp'] ?? ''));
             $allTemplates = DocumentGeneratorService::listTemplates($localPdo, true);
             $templates = array_values(array_filter($allTemplates, static fn(array $row): bool => in_array((string)($row['document_type'] ?? ''), ['vehicle_lease_crew','carrier_sublease_crew','waybill_driver_assignment'], true)));
             $canGenerateClientPackage = DocumentGeneratorService::canGenerateClientPackage($role);

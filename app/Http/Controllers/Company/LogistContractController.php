@@ -60,7 +60,7 @@ final class LogistContractController
                 $legacy, $pdo, $central, $companyId, ['user_id'=>$userId,'role_code'=>$role]
             );
             if ((int)$result['failed'] > 0) throw new RuntimeException('Не все рейсы синхронизированы. Проверьте журнал синхронизации рейсов.');
-            DocumentGeneratorService::seedDefaultTemplates($pdo, $companyId, 0, 'system');
+            DocumentGeneratorService::seedDefaultTemplates($pdo, $companyId, 0, 'system', (string)($company['inn'] ?? ''), (string)($company['kpp'] ?? ''));
             $actor = ['user_id'=>$userId,'role_code'=>$role];
             $trips = LogistContractService::trips($pdo, $actor);
             $executors = LogistContractService::executors($pdo, $userId, $role, $actor);
