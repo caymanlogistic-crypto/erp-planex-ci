@@ -25,7 +25,7 @@ trait DocumentGeneratorTemplateTrait
         }
     }
 
-    public static function seedDefaultTemplates(PDO $pdo, int $companyId, int $userId, string $role): void
+    public static function seedDefaultTemplates(PDO $pdo, int $companyId, int $userId, string $role, string $companyInn = '', string $companyKpp = ''): void
     {
         self::$builtInTemplateWarnings = [];
         if (!self::schemaReady($pdo)) throw new RuntimeException('Схема генератора документов ещё не установлена.');
@@ -38,6 +38,7 @@ trait DocumentGeneratorTemplateTrait
         }
 
         try {
+            $planexSberbank = $companyInn === '5406854242' && $companyKpp === '540601001';
             $defaults = [
                 'vehicle_lease_crew' => ['Договор-заявка аренды ТС с экипажем', 'contract_vehicle_lease_crew_v9.docx'],
                 'carrier_sublease_crew' => ['Договор-заявка субаренды ТС с экипажем', 'contract_carrier_sublease_crew_v2.docx'],
@@ -45,8 +46,8 @@ trait DocumentGeneratorTemplateTrait
                 'client_sublease_crew' => ['Договор субаренды транспортного средства с экипажем', 'client_sublease_contract_v1.docx'],
                 'client_invoice' => ['Счёт клиенту', 'client_invoice_v1.docx'],
                 'client_act' => ['Акт клиенту', 'client_act_v1.docx'],
-                'client_upd_contract' => ['Договор клиенту для комплекта с УПД', 'client_upd_contract_v9.docx'],
-                'client_upd_invoice' => ['Счёт клиенту для комплекта с УПД', 'client_upd_invoice_v5.docx'],
+                'client_upd_contract' => ['Договор клиенту для комплекта с УПД', $planexSberbank ? 'client_upd_contract_v10.docx' : 'client_upd_contract_v9.docx'],
+                'client_upd_invoice' => ['Счёт клиенту для комплекта с УПД', $planexSberbank ? 'client_upd_invoice_v6.docx' : 'client_upd_invoice_v5.docx'],
                 'client_upd_status2' => ['УПД клиенту, статус 2', 'client_upd_status2_v9.docx'],
             ];
             foreach ($defaults as $type => [$name, $filename]) {
@@ -66,6 +67,10 @@ trait DocumentGeneratorTemplateTrait
                         'client_upd_invoice' => ['10b5f47f51e50d894475f2360dd921f3104ddd0ea048e4c64f27f93ff189e2dd', '6b82b0509cd621e591b818bc31931bc3c50885c0d4565b439ba98fb848e9b1b0'],
                         'client_upd_status2' => ['ef01e14c54913c2c140674ed04ecaff14b832521c3bbd8105127c3c5443ec312', 'f13cc1b92512d5a19d7fe31fc1fa7847e0688ef4daa3b6f41da2afb5f365e203', '89666528c3b539faec1c5f7481f424138fb8362972e7edefdfe811e573a0b9f1'],
                     ];
+                    if ($planexSberbank) {
+                        $previousBuiltInSha['client_upd_contract'][] = 'c61123bfbd56bcd2c648f348c4dfebbfc10cb1e5af099b563af5a78e3cb4fc87';
+                        $previousBuiltInSha['client_upd_invoice'][] = '4b0017c810e7fa10a6b8a1a9bcade9a2d67e5725f8a465ef7bccecf6e5c39935';
+                    }
                     if (isset($previousBuiltInSha[$type]) && in_array((string)($existing['sha256'] ?? ''), $previousBuiltInSha[$type], true)) {
                         $source = self::materializeBuiltInTemplate($filename);
                         try {
@@ -121,9 +126,11 @@ trait DocumentGeneratorTemplateTrait
             'waybill_driver_assignment_v1.docx' => '5a45e855c6fb47dbc96e6d8b9185d7032b5ca86a9baefbb78fdc6419749f73ab',
             'client_sublease_contract_v1.docx' => '01ebdc8bb56beb11b20abc787bd6067c7ae3379274e1143cf3e4cf1258f7230c',
             'client_upd_contract_v9.docx' => 'c61123bfbd56bcd2c648f348c4dfebbfc10cb1e5af099b563af5a78e3cb4fc87',
+            'client_upd_contract_v10.docx' => 'a09f6c367c58637f097aaddd396cef98d4b18f14ac65199cb6d5cc7d1a13f865',
             'client_invoice_v1.docx' => '10b5f47f51e50d894475f2360dd921f3104ddd0ea048e4c64f27f93ff189e2dd',
             'client_upd_invoice_v4.docx' => '6b82b0509cd621e591b818bc31931bc3c50885c0d4565b439ba98fb848e9b1b0',
             'client_upd_invoice_v5.docx' => '4b0017c810e7fa10a6b8a1a9bcade9a2d67e5725f8a465ef7bccecf6e5c39935',
+            'client_upd_invoice_v6.docx' => '48734260080634293df04123359973a70f1983abafc461c80d831cc150feb99b',
             'client_act_v1.docx' => '246b3394254d58a22d6ea492f9db56b2efcabef56d43de495766c2c902c6a1f9',
             'client_upd_status2_v1.docx' => 'cfb1669b79400014c2a3244e0c6f7c942213105938dc5253972115fdc88b91c6',
             'client_upd_status2_v8.docx' => '89666528c3b539faec1c5f7481f424138fb8362972e7edefdfe811e573a0b9f1',

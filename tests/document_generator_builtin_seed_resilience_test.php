@@ -135,5 +135,16 @@ try{
     $eq((int)$pdo->query("SELECT COUNT(*) FROM document_template_versions")->fetchColumn(),11,'J previous versions retained');
     App\Service\DocumentGeneratorService::seedDefaultTemplates($pdo,$cid,0,'system');
     $eq((int)$pdo->query("SELECT COUNT(*) FROM document_template_versions")->fetchColumn(),11,'J idempotent');
-    echo "SEED_CASE_J=PASS\nDOCUMENT_GENERATOR_BUILTIN_SEED_RESILIENCE=PASS\n";
+    echo "SEED_CASE_J=PASS\n";
+
+    $reset();
+    App\Service\DocumentGeneratorService::seedDefaultTemplates($pdo,$cid,0,'system');
+    App\Service\DocumentGeneratorService::seedDefaultTemplates($pdo,$cid,0,'system','5406854242','540601001');
+    $active=[];foreach($rows() as $row)$active[$row['document_type']]=$row;
+    $eq((string)$active['client_upd_contract']['sha256'],'a09f6c367c58637f097aaddd396cef98d4b18f14ac65199cb6d5cc7d1a13f865','K PLANEX contract upgraded');
+    $eq((string)$active['client_upd_invoice']['sha256'],'48734260080634293df04123359973a70f1983abafc461c80d831cc150feb99b','K PLANEX invoice upgraded');
+    $eq((int)$pdo->query("SELECT COUNT(*) FROM document_template_versions")->fetchColumn(),11,'K old versions retained');
+    App\Service\DocumentGeneratorService::seedDefaultTemplates($pdo,$cid,0,'system','5406854242','540601001');
+    $eq((int)$pdo->query("SELECT COUNT(*) FROM document_template_versions")->fetchColumn(),11,'K idempotent');
+    echo "SEED_CASE_K=PASS\nDOCUMENT_GENERATOR_BUILTIN_SEED_RESILIENCE=PASS\n";
 }finally{$rm($store);try{if($ownsDatabase)$admin->exec("DROP DATABASE IF EXISTS $qd");elseif(isset($pdo))cleanCompanyPoolDatabase($pdo);}catch(Throwable){}}
