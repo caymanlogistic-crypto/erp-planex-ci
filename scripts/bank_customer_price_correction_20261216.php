@@ -21,6 +21,11 @@ if ($mode === 'apply' && !hash_equals('APPLY_MG_LOGISTIC_425_431', (string)geten
 $config = require $root . '/bootstrap/app.php';
 require_once $root . '/app/Support/crypto_helper.php';
 require_once $root . '/app/Support/company_database.php';
+spl_autoload_register(static function (string $class) use ($root): void {
+    if (!str_starts_with($class, 'App\\')) return;
+    $path = $root . '/app/' . str_replace('\\', '/', substr($class, 4)) . '.php';
+    if (is_file($path)) require_once $path;
+});
 
 $connect = static fn(array $cfg): PDO => new PDO(
     'mysql:host=' . $cfg['host'] . ';port=' . ($cfg['port'] ?? 3306) . ';dbname=' . $cfg['database'] . ';charset=utf8mb4',
