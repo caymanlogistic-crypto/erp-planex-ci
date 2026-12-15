@@ -46,8 +46,8 @@ try {
     await page.locator('.registry-ui-reset').click();
     assert.equal(await page.locator('[data-closing-manager]').inputValue(),'',`${width}: reset manager`);
     assert.equal((await visibleIds()).length,35,`${width}: reset restores all rows`);
-    assert.deepEqual(await page.locator('.registry-ui-table--documents tbody tr').evaluateAll(rows=>[1,2,3].map(id=>rows.find(row=>Number(row.dataset.reportTripId)===id).cells[12].innerText.trim())),['Анна П.','Максим О.','Мария С.'],`${width}: manager table cells`);
-    assert.equal(await page.locator('.registry-ui-table--documents tbody tr[data-report-trip-id="1"] td:nth-child(13)').getAttribute('title'),'Петрова Анна Сергеевна',`${width}: raw manager tooltip`);
+    assert.deepEqual(await page.locator('.registry-ui-table--documents tbody tr').evaluateAll(rows=>[1,2,3].map(id=>rows.find(row=>Number(row.dataset.reportTripId)===id).cells[13].innerText.trim())),['Анна П.','Максим О.','Мария С.'],`${width}: manager table cells`);
+    assert.equal(await page.locator('.registry-ui-table--documents tbody tr[data-report-trip-id="1"] td:nth-child(14)').getAttribute('title'),'Петрова Анна Сергеевна',`${width}: raw manager tooltip`);
     for(const [query,ids] of [['Орлов Максим Ильич',expectedIds],['Максим О.',expectedIds],['несуществующий менеджер',[]]]){
       await page.locator('.registry-ui-search').fill(query);
       assert.deepEqual(await visibleIds(),ids,`${width}: actual full/visible-short search IDs for ${query}`);

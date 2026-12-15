@@ -64,6 +64,8 @@ for ($index = 0; $index < 35; $index++) {
         'status' => in_array($index, [10, 11], true) ? 'in_progress' : 'completed',
         'actual_end_date' => in_array($index, [10, 11], true) ? null : ($index >= 30 ? '2026-09-25' : '2026-10-'.str_pad((string)(6 - ($index % 6)), 2, '0', STR_PAD_LEFT)),
         'carrier_name' => $carriers[$index % count($carriers)],
+        'carrier_rate' => number_format(25000 + $index * 100, 2, '.', ''),
+        'display_rate' => number_format(($index % 7 === 5 ? 50000 : 25000) + $index * 100, 2, '.', ''),
         'manager_name' => $managers[$index % count($managers)],
         'manager_membership_id' => 71 + $index % count($managers),
         'legal_entity_code' => $index % 7 === 5 ? 'mg_logistic' : 'planex',

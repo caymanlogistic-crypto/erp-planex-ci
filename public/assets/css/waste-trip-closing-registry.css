@@ -77,7 +77,7 @@
   white-space: nowrap;
 }
 .closing-page .lab-grid .lab-table[data-reference-columns="departures"] thead th:nth-child(12) {
-  text-align: left;
+  text-align: right;
 }
 .closing-page .lab-grid .lab-table[data-reference-columns="departures"] tbody td {
   height: 48px;
@@ -117,7 +117,7 @@
 .closing-page .lab-grid .lab-table[data-reference-columns="departures"] tbody td:nth-child(10) {
   vertical-align: middle;
 }
-.closing-page .lab-grid .lab-table[data-reference-columns="departures"] tbody td:nth-child(n+12):nth-child(-n+14),
+.closing-page .lab-grid .lab-table[data-reference-columns="departures"] tbody td:nth-child(n+12):nth-child(-n+15),
 .closing-page .lab-grid .lab-table[data-reference-columns="departures"] tbody td.registry-unloading-date {
   vertical-align: middle;
 }

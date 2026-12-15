@@ -13,6 +13,7 @@
   const empty=page.querySelector('[data-closing-empty]');
   const reportGrid=page.querySelector('.lab-grid');
   const exportLink=page.querySelector('[data-closing-report-download]');
+  const carrierTotal=page.querySelector('[data-closing-carrier-total]');
   let reportRows=[...reportGrid?.querySelectorAll('[data-report-trip-id]')||[]];
   if(!search || !count || !empty) return;
   const stateKey=page.dataset.closingStateKey;
@@ -105,7 +106,16 @@
     if(!reportGrid)return;
     const ids=new Set(trips.filter(trip=>!trip.hidden).map(trip=>trip.dataset.tripId));
     let visible=0;
-    reportRows.forEach(row=>{row.hidden=!ids.has(row.dataset.reportTripId);if(!row.hidden)visible++;});
+    let carrierRateCents=0;
+    reportRows.forEach(row=>{
+      row.hidden=!ids.has(row.dataset.reportTripId);
+      if(!row.hidden){
+        visible++;
+        const cents=row.querySelector('[data-carrier-rate-cents]')?.dataset.carrierRateCents;
+        if(cents!==undefined&&cents!=='')carrierRateCents+=Number(cents);
+      }
+    });
+    if(carrierTotal)carrierTotal.textContent=(carrierRateCents/100).toLocaleString('ru-RU',{minimumFractionDigits:2,maximumFractionDigits:2}).replace(/[\u00a0\u202f]/g,' ');
     if(exportLink){
       const url=new URL(exportLink.href,location.href);
       url.searchParams.set('ids',reportRows.filter(row=>!row.hidden).map(row=>row.dataset.reportTripId).join(','));
