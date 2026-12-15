@@ -1,0 +1,149 @@
+name: MG Logistic 425 431 Price Correction
+
+on:
+  workflow_dispatch:
+    inputs:
+      source_sha:
+        description: Exact current canonical SHA
+        required: true
+        type: string
+      confirm_correction:
+        description: Type APPLY_MG_LOGISTIC_425_431
+        required: true
+        type: string
+
+permissions:
+  contents: read
+  actions: read
+
+concurrency:
+  group: erpv2-controlled-deploy
+  cancel-in-progress: false
+
+env:
+  CANONICAL_BRANCH: chatgpt/production-stabilization-20260802
+  LIVE_ROOT: /home/s/spugovxsim/planexp/public_html/erpv2
+  DEPLOY_MARKER: /home/s/spugovxsim/planexp/deploy/P07_erpv2_deployed_commit.txt
+
+jobs:
+  correct:
+    if: ${{ inputs.confirm_correction == 'APPLY_MG_LOGISTIC_425_431' }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ inputs.source_sha }}
+          fetch-depth: 0
+
+      - name: Verify exact canonical source and CI
+        env:
+          SOURCE_SHA: ${{ inputs.source_sha }}
+          GH_TOKEN: ${{ github.token }}
+          REPOSITORY: ${{ github.repository }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          [[ "$SOURCE_SHA" =~ ^[0-9a-f]{40}$ ]]
+          test "$(git rev-parse HEAD)" = "$SOURCE_SHA"
+          test "$(git ls-remote origin refs/heads/${CANONICAL_BRANCH} | awk '{print $1}')" = "$SOURCE_SHA"
+          php -l scripts/bank_customer_price_correction_20261216.php
+          curl -fsS -H "Authorization: Bearer $GH_TOKEN" -H 'Accept: application/vnd.github+json' \
+            "$GITHUB_API_URL/repos/$REPOSITORY/actions/workflows/ci.yml/runs?head_sha=$SOURCE_SHA&event=push&per_page=20" > /tmp/ci-runs.json
+          SOURCE_SHA="$SOURCE_SHA" python3 - <<'PY'
+          import json, os
+          rows=[r for r in json.load(open('/tmp/ci-runs.json')).get('workflow_runs',[]) if r.get('head_sha')==os.environ['SOURCE_SHA'] and r.get('event')=='push']
+          if not rows: raise SystemExit('Exact canonical CI missing')
+          run=max(rows,key=lambda r:r.get('run_number',0))
+          if run.get('status')!='completed' or run.get('conclusion')!='success': raise SystemExit('Exact canonical CI did not pass')
+          print(f"MG_PRICE_CANONICAL_CI_PASS run={run['id']}")
+          PY
+
+      - name: Configure SSH
+        env:
+          PRIVATE_KEY: ${{ secrets.ERPV2_SSH_PRIVATE_KEY }}
+          KNOWN_HOSTS: ${{ secrets.ERPV2_SSH_KNOWN_HOSTS }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          install -d -m 700 "$HOME/.ssh"
+          printf '%s\n' "$PRIVATE_KEY" > "$HOME/.ssh/mg_price_key"
+          printf '%s\n' "$KNOWN_HOSTS" > "$HOME/.ssh/known_hosts"
+          chmod 600 "$HOME/.ssh/mg_price_key" "$HOME/.ssh/known_hosts"
+
+      - name: Verify deployed source and upload correction
+        env:
+          SOURCE_SHA: ${{ inputs.source_sha }}
+          SSH_HOST: ${{ secrets.ERPV2_SSH_HOST }}
+          SSH_PORT: ${{ secrets.ERPV2_SSH_PORT }}
+          SSH_USER: ${{ secrets.ERPV2_SSH_USER }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          DEPLOYED="$(ssh -p "$SSH_PORT" -i "$HOME/.ssh/mg_price_key" -o IdentitiesOnly=yes -o StrictHostKeyChecking=yes "$SSH_USER@$SSH_HOST" "cat '$DEPLOY_MARKER'")"
+          [[ "$DEPLOYED" =~ ^[0-9a-f]{40}$ ]]
+          git merge-base --is-ancestor "$DEPLOYED" "$SOURCE_SHA"
+          git diff --quiet "$DEPLOYED" "$SOURCE_SHA" -- bootstrap/app.php app/Support/crypto_helper.php app/Support/company_database.php app/Service/FinanceSettlementCascadeService.php app/Service/FinanceObligationService.php
+          scp -P "$SSH_PORT" -i "$HOME/.ssh/mg_price_key" -o IdentitiesOnly=yes -o StrictHostKeyChecking=yes \
+            scripts/bank_customer_price_correction_20261216.php "$SSH_USER@$SSH_HOST:/tmp/mg_price_${GITHUB_RUN_ID}.php"
+
+      - name: Verify BEFORE
+        env:
+          SSH_HOST: ${{ secrets.ERPV2_SSH_HOST }}
+          SSH_PORT: ${{ secrets.ERPV2_SSH_PORT }}
+          SSH_USER: ${{ secrets.ERPV2_SSH_USER }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          ssh -p "$SSH_PORT" -i "$HOME/.ssh/mg_price_key" -o IdentitiesOnly=yes -o StrictHostKeyChecking=yes "$SSH_USER@$SSH_HOST" \
+            "PLANEX_ROOT='$LIVE_ROOT' PLANEX_PRICE_MODE=verify /usr/bin/php8.5 '/tmp/mg_price_${GITHUB_RUN_ID}.php'" | tee mg_price_before.txt
+          grep -Fq '"26-425":"BEFORE","26-431":"BEFORE"' mg_price_before.txt
+          grep -Fqx 'MG_PRICE_VERIFY_OK' mg_price_before.txt
+
+      - name: Apply exact correction with private backup
+        env:
+          SSH_HOST: ${{ secrets.ERPV2_SSH_HOST }}
+          SSH_PORT: ${{ secrets.ERPV2_SSH_PORT }}
+          SSH_USER: ${{ secrets.ERPV2_SSH_USER }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          ssh -p "$SSH_PORT" -i "$HOME/.ssh/mg_price_key" -o IdentitiesOnly=yes -o StrictHostKeyChecking=yes "$SSH_USER@$SSH_HOST" \
+            "umask 077; mkdir -p '/home/s/spugovxsim/planexp/deploy/backups'; PLANEX_ROOT='$LIVE_ROOT' PLANEX_PRICE_MODE=apply PLANEX_PRICE_CONFIRM=APPLY_MG_LOGISTIC_425_431 PLANEX_PRICE_BACKUP_DIR='/home/s/spugovxsim/planexp/deploy/backups' /usr/bin/php8.5 '/tmp/mg_price_${GITHUB_RUN_ID}.php'" | tee mg_price_apply.txt
+          grep -q '^MG_PRICE_APPLIED backup=' mg_price_apply.txt
+          grep -Fq '"26-425":"AFTER","26-431":"AFTER"' mg_price_apply.txt
+
+      - name: Independently verify AFTER
+        env:
+          SSH_HOST: ${{ secrets.ERPV2_SSH_HOST }}
+          SSH_PORT: ${{ secrets.ERPV2_SSH_PORT }}
+          SSH_USER: ${{ secrets.ERPV2_SSH_USER }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          ssh -p "$SSH_PORT" -i "$HOME/.ssh/mg_price_key" -o IdentitiesOnly=yes -o StrictHostKeyChecking=yes "$SSH_USER@$SSH_HOST" \
+            "PLANEX_ROOT='$LIVE_ROOT' PLANEX_PRICE_MODE=verify /usr/bin/php8.5 '/tmp/mg_price_${GITHUB_RUN_ID}.php'" | tee mg_price_after.txt
+          grep -Fq '"26-425":"AFTER","26-431":"AFTER"' mg_price_after.txt
+          grep -Fqx 'MG_PRICE_VERIFY_OK' mg_price_after.txt
+          echo 'MG_PRICE_PRODUCTION_VERIFICATION_PASS'
+
+      - name: Upload evidence
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: mg_price_425_431_${{ github.run_id }}
+          path: mg_price_*.txt
+          if-no-files-found: ignore
+
+      - name: Remove temporary script and key
+        if: always()
+        env:
+          SSH_HOST: ${{ secrets.ERPV2_SSH_HOST }}
+          SSH_PORT: ${{ secrets.ERPV2_SSH_PORT }}
+          SSH_USER: ${{ secrets.ERPV2_SSH_USER }}
+        shell: bash
+        run: |
+          if [ -f "$HOME/.ssh/mg_price_key" ]; then
+            ssh -p "$SSH_PORT" -i "$HOME/.ssh/mg_price_key" -o IdentitiesOnly=yes -o StrictHostKeyChecking=yes "$SSH_USER@$SSH_HOST" "rm -f '/tmp/mg_price_${GITHUB_RUN_ID}.php'" 2>/dev/null || true
+          fi
+          rm -f "$HOME/.ssh/mg_price_key"
