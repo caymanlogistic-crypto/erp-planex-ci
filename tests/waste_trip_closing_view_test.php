@@ -97,12 +97,14 @@ $registryXlsx=\App\Service\WasteTripClosingReportService::xlsx($reportRows,true)
 $registryArchive=new ZipArchive();$registryArchive->open($registryXlsx);
 $registrySheet=(string)$registryArchive->getFromName('xl/worksheets/sheet1.xml');
 $registryArchive->close();@unlink($registryXlsx);
-$assert(str_contains($registrySheet,'autoFilter ref="A1:O3"')
+$assert(str_contains($registrySheet,'autoFilter ref="A1:P3"')
     && str_contains($registrySheet,'r="B2" t="inlineStr"><is><t xml:space="preserve">Вывоз отходов с площадки А</t>')
     && str_contains($registrySheet,'r="C2" t="inlineStr"><is><t xml:space="preserve">30.09.2026</t>')
     && str_contains($registrySheet,'r="D2" t="inlineStr"><is><t xml:space="preserve">ООО «Планэкс»</t>')
     && str_contains($registrySheet,'r="D3" t="inlineStr"><is><t xml:space="preserve">ООО «МГ Логистик»</t>')
-    && str_contains($registrySheet,'<t xml:space="preserve">ДАТА ОПЛ.</t>'),
+    && str_contains($registrySheet,'<t xml:space="preserve">ДАТА ОПЛ.</t>')
+    && str_contains($registrySheet,'r="M2" t="inlineStr"><is><t xml:space="preserve">25 000,00</t>')
+    && str_contains($registrySheet,'r="M3" t="inlineStr"><is><t xml:space="preserve">25 000,00</t>'),
     'registry Excel separates description and executor and follows the visible table columns');
 $expectedDocuments=['ТН','ДОГ.','СЧЁТ','АКТ','ПУТ. Л.','ДИАГН. К.'];
 $assert(array_slice(\App\Service\WasteTripClosingReportService::REGISTRY_HEADERS,4,6)===$expectedDocuments
@@ -114,7 +116,10 @@ $orderedRow['tn']='Есть';$orderedRow['contract']='Есть';$orderedRow['inv
 $assert(array_slice(\App\Service\WasteTripClosingReportService::registryValues($orderedRow),5,5)===['Есть','Есть','НЕТ','Есть','НЕТ'],
     'registry document values must match their reordered headers');
 $assert(str_contains($html,'<th scope="col">ОПИСАНИЕ РЕЙСА</th><th scope="col">ДАТА ВЫГРУЗКИ</th>')&&str_contains($html,'class="registry-unloading-date" data-label="Дата выгрузки"')&&str_contains($html,'30.09.2026')&&str_contains($html,'Вывоз отходов с площадки А')&&!str_contains($html,'Направление</th>'),'registry must display the trip title followed by unloading date');
-$assert(str_contains($html,'<th scope="col">СТАТУС</th><th scope="col">ДАТА ОПЛ.</th>')&&!str_contains($html,'Оплачено, документы не все'),'registry must have separate payment status and date columns without removed flag');
+$assert(str_contains($html,'<th scope="col">СТАТУС</th><th scope="col">СТАВКА ПЕРЕВОЗЧИКА, ₽</th><th scope="col">ДАТА ОПЛ.</th>')&&!str_contains($html,'Оплачено, документы не все'),'registry must show the carrier rate after payment status');
+$assert(substr_count($html,'data-carrier-rate-cents="2500000"')===2
+    && str_contains($html,'data-closing-carrier-total>50 000,00</td>'),
+    'registry total includes the full carrier rate for both trips, including the paid MG trip');
 $assert(str_contains($html,'closing-report-status is-present')&&str_contains($html,'closing-report-status is-missing'),'registry must color available and missing documents');
 $assert(str_contains($styles,'FFE0F3E7')&&str_contains($styles,'FFFCE5E3')&&str_contains($styles,'FFFFF0C2')&&str_contains($sheet,'r="E2" s="2"')&&str_contains($sheet,'r="E3" s="1"'),'Excel must color document statuses');
 $assert($reportRows[1]['diagnostic_card_state']==='present'&&str_contains($reportRows[1]['diagnostic_card'],'Тягач В222ВВ: Есть')&&str_contains($reportRows[1]['diagnostic_card'],'Полуприцеп С333СС: Есть')&&$reportRows[0]['diagnostic_card']==='Нет','report must reuse vehicle card availability for every unit');
@@ -146,6 +151,8 @@ $assert($forecastRow['payment_status']==='План'&&$forecastRow['payment_date'
 $mgPaid=$trips[1];$mgPaid['carrier_rate']=null;$mgPaid['carrier_payment_plan']=null;
 $mgPaidRow=\App\Service\WasteTripClosingReportService::rows([$mgPaid],'2026-10-12')[0];
 $assert($mgPaidRow['payment_status']==='Оплачено'&&$mgPaidRow['payment_date']==='10.10.2026','MG posted carrier payment must have an actual paid status without a Себес rate');
+$assert($mgPaidRow['carrier_rate_cents']===null&&\App\Service\WasteTripClosingReportService::registryValues($mgPaidRow)[12]==='—',
+    'missing carrier rate stays unknown even when a display rate or posted payment exists');
 $assert(str_contains($html,'data-closing-manager')&&!str_contains($html,'data-closing-payment-ready'),'manager filter remains without redundant payment readiness selector');
 $assert(!str_contains($html,'data-closing-entity')&&str_contains($html,'data-closing-sort'),'redundant entity filter is removed while sorting remains');
 $assert(str_contains($html,'data-entity="planex"')&&str_contains($html,'data-entity="mg_logistic"'),'each trip must expose its legal entity for filtering');

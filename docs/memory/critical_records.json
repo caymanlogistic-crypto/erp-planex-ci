@@ -123,9 +123,9 @@
       "semantic_class": "IMPLEMENTATION",
       "truth_status": "VERIFIED",
       "criticality": "CRITICAL",
-      "verified_sha": "da1b8a7bdd2619bff910b78d41061221e22d0982",
-      "evidence": "https://github.com/caymanlogistic-crypto/erp-planex-ci/blob/da1b8a7bdd2619bff910b78d41061221e22d0982/tests/waste_trip_synchronization_mysql_test.php; https://github.com/caymanlogistic-crypto/erp-planex-ci/blob/da1b8a7bdd2619bff910b78d41061221e22d0982/tests/route_executor_review_browser_test.mjs",
-      "verification_note": "2026-11-11: opening a new route-executor card or draft imports only missing legacy trips, preserving existing and manually deleted ERP trips; the caller's scoped access is restored and imported trips retain the assigned manager. Isolated MySQL synchronization and focused route-executor browser tests passed locally on the implementation SHA. Production synchronization has not been invoked during verification because it writes business data.",
+      "verified_sha": "809f47a93a23325237f026a8372e6c07d0df5ee7",
+      "evidence": "https://github.com/caymanlogistic-crypto/erp-planex-ci/blob/809f47a93a23325237f026a8372e6c07d0df5ee7/tests/waste_trip_closing_view_test.php; https://github.com/caymanlogistic-crypto/erp-planex-ci/blob/809f47a93a23325237f026a8372e6c07d0df5ee7/tests/waste_trip_closing_registry_approved_browser_test.mjs; https://github.com/caymanlogistic-crypto/erp-planex-ci/blob/809f47a93a23325237f026a8372e6c07d0df5ee7/tests/registry_closing_responsive_browser_test.mjs",
+      "verification_note": "2026-12-15: the logistics closing-documents registry shows the full carrier rate from carrier_rate after payment status and totals the currently visible rows. Missing rates remain unknown. Local view/Excel, registry component and browser tests passed, including 390/1280/1920/3840 px and filtered totals. The previous synchronization behavior was unchanged by this registry-only diff; its earlier evidence remains in Git history.",
       "owning_paths": [
         "app/Service/WasteTrip*.php",
         "app/Service/RegistryManagerPresentation.php",

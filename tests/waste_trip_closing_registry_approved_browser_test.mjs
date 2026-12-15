@@ -35,13 +35,15 @@ try{
   });
   assert.deepEqual(sharedStyles,{searchWeight:'500',placeholder:'rgb(129, 123, 114)',headingBackground:'rgb(227, 222, 213)',headingImage:'none'});
   const table=page.locator('.closing-page .lab-table');
-  assert.equal(await table.locator('thead th').count(),14);
+  assert.equal(await table.locator('thead th').count(),15);
   assert.deepEqual(await table.locator('thead th').allInnerTexts().then(values=>values.slice(0,4)),['ID','ОПИСАНИЕ РЕЙСА','ДАТА ВЫГРУЗКИ','ПОДРЯД. / ВОД.']);
   assert.deepEqual(await table.locator('thead th').allInnerTexts().then(values=>values.slice(4,10)),['ТН','ДОГ.','СЧЁТ','АКТ','ПУТ. Л.','ДИАГН. К.']);
-  assert.equal(await table.locator('thead th').nth(11).innerText(),'ДАТА ОПЛ.');
+  assert.equal(await table.locator('thead th').nth(11).innerText(),'СТАВКА ПЕРЕВОЗЧИКА, ₽');
+  assert.equal(await table.locator('thead th').nth(12).innerText(),'ДАТА ОПЛ.');
   assert.equal(await table.locator('tbody tr').count(),35);
   assert.equal(await page.locator('[data-closing-filter="all"]').getAttribute('aria-pressed'),'true');
   assert.equal(await page.locator('[data-closing-count]').textContent(),'35');
+  assert.equal(await page.locator('[data-closing-carrier-total]').textContent(),'934 500,00');
   assert.equal(await page.locator('[data-closing-list-label]').textContent(),'РЕЙСЫ В РАБОТЕ И ЗАВЕРШЁННЫЕ');
   assert.equal(await page.locator('[data-closing-entity]').count(),1);
   assert.equal(await page.locator('[data-closing-quarter]').count(),1);
@@ -52,6 +54,7 @@ try{
   await page.locator('.canon-leader-quarter [role="option"][data-value="2026-Q3"]').click();
   assert.equal(await page.locator('[data-closing-count]').textContent(),'1');
   assert.equal(await table.locator('tbody tr:not([hidden])').count(),1);
+  assert.equal(await page.locator('[data-closing-carrier-total]').textContent(),'28 300,00');
   await page.reload();
   assert.equal(await page.locator('[data-closing-entity]').inputValue(),'mg_logistic');
   assert.equal(await page.locator('[data-closing-quarter]').inputValue(),'2026-Q3');
@@ -60,6 +63,7 @@ try{
   assert.equal(await page.locator('[data-closing-entity]').inputValue(),'all');
   assert.equal(await page.locator('[data-closing-quarter]').inputValue(),'');
   assert.equal(await page.locator('[data-closing-count]').textContent(),'35');
+  assert.equal(await page.locator('[data-closing-carrier-total]').textContent(),'934 500,00');
   assert.equal(await page.locator('[data-closing-sort]').inputValue(),'unloading');
   assert.deepEqual(await table.locator('tbody tr').evaluateAll(rows=>rows.slice(0,2).map(row=>[row.cells[0].textContent,row.cells[2].textContent])),[['#312','—'],['#311','—']]);
   assert.notEqual(await page.locator('.closing-sort-field .lab-reference-trigger').evaluate(el=>getComputedStyle(el).backgroundImage),'none');

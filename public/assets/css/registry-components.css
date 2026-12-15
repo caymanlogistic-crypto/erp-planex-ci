@@ -197,7 +197,7 @@
 .registry-ui-data--wide {min-width:1660px}
 .registry-ui-data.registry-ui-table--executors {min-width:1000px}
 .registry-ui-card .registry-ui-table--documents tbody td.registry-ui-id {font-variant-numeric:normal}
-.registry-ui-card .registry-ui-table--documents :is(th,td):nth-child(12) {text-align:left;font-variant-numeric:normal}
+.registry-ui-card .registry-ui-table--documents :is(th,td):nth-child(13) {text-align:left;font-variant-numeric:normal}
 .registry-ui-table--executors tbody td {font-variant-numeric:tabular-nums}
 .registry-ui-table--executors tbody :is(.registry-ui-name,.registry-ui-secondary,.registry-ui-primary,.registry-ui-status) {font-variant-numeric:tabular-nums}
 .registry-ui-table--executors tbody tr.registry-ui-warning .route-vehicle-dot {color:#131210}
@@ -220,11 +220,12 @@
 .registry-ui-data.registry-ui-table--documents col:nth-child(3) {width:108px}
 .registry-ui-data.registry-ui-table--documents col:nth-child(n+5):nth-child(-n+8) {width:58px}
 .registry-ui-data.registry-ui-table--documents col:nth-child(9) {width:70px}
-.registry-ui-data.registry-ui-table--documents col:nth-child(10) {width:145px}
-.registry-ui-data.registry-ui-table--documents col:nth-child(11) {width:160px}
-.registry-ui-data.registry-ui-table--documents col:nth-child(12) {width:100px}
-.registry-ui-data.registry-ui-table--documents col:nth-child(13) {width:165px}
-.registry-ui-data.registry-ui-table--documents col:nth-child(14) {width:170px}
+.registry-ui-data.registry-ui-table--documents col:nth-child(10) {width:120px}
+.registry-ui-data.registry-ui-table--documents col:nth-child(11) {width:130px}
+.registry-ui-data.registry-ui-table--documents col:nth-child(12) {width:170px}
+.registry-ui-data.registry-ui-table--documents col:nth-child(13) {width:100px}
+.registry-ui-data.registry-ui-table--documents col:nth-child(14) {width:145px}
+.registry-ui-data.registry-ui-table--documents col:nth-child(15) {width:150px}
 .registry-ui-data .registry-ui-secondary {max-width:100%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .registry-ui-data .registry-ui-money .registry-rate-total {font:inherit;color:inherit}
 .registry-ui-data tfoot td :is(strong,b) {font-weight:700}
@@ -532,15 +533,16 @@
 .closing-page .lab-grid .lab-table.registry-ui-table--documents thead th {border-right-color:rgba(168,161,150,.15)}
 .closing-page .lab-grid .lab-table.registry-ui-table--documents tbody td {border-right-color:rgba(168,161,150,.15);border-bottom-color:rgba(190,184,174,.42)}
 .registry-ui-table--documents col:nth-child(1){width:64px}
-.registry-ui-table--documents col:nth-child(2){width:240px}
+.registry-ui-table--documents col:nth-child(2){width:210px}
 .registry-ui-table--documents col:nth-child(3){width:108px}
 .registry-ui-table--documents col:nth-child(n+5):nth-child(-n+8){width:58px}
 .registry-ui-table--documents col:nth-child(9){width:70px}
-.registry-ui-table--documents col:nth-child(10){width:145px}
-.registry-ui-table--documents col:nth-child(11){width:160px}
-.registry-ui-table--documents col:nth-child(12){width:100px}
-.registry-ui-table--documents col:nth-child(13){width:165px}
-.registry-ui-table--documents col:nth-child(14){width:170px}
+.registry-ui-table--documents col:nth-child(10){width:120px}
+.registry-ui-table--documents col:nth-child(11){width:130px}
+.registry-ui-table--documents col:nth-child(12){width:170px}
+.registry-ui-table--documents col:nth-child(13){width:100px}
+.registry-ui-table--documents col:nth-child(14){width:145px}
+.registry-ui-table--documents col:nth-child(15){width:150px}
 /* OWNER-approved compact registry popup roles (transfer checkpoint v010). */
 .registry-ui-modal:not([open]),.registry-ui-modal [hidden]{display:none!important}
 .registry-ui-modal{box-sizing:border-box;width:min(1230px,calc(100vw - 32px));padding:0;transform:none;overflow:hidden}
