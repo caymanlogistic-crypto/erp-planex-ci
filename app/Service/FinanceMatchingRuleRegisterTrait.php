@@ -17,6 +17,9 @@ trait FinanceMatchingRuleRegisterTrait{
    $txId=(int)($tx['id']??0);
    if(isset($settlementStatuses[$txId]))$tx['classification_status']=$settlementStatuses[$txId];
    if(isset($pendingClientReceipts[$txId]))$tx['classification_status']='UNALLOCATED';
+   // Invoice settlement closes the payable, but does not fill the cash-flow
+   // center and DDS article. Keep such automatic debits visibly unclassified.
+   if(self::bankDebitNeedsCashflowClassification($tx))$tx['classification_status']='UNALLOCATED';
    $attribution=$employeeAttributions[$txId]??null;
    if($attribution!==null){$tx['company_funded_attribution']=$attribution;$tx['classification_status']='MANUAL';}
    if($status!==''&&strtoupper((string)($tx['classification_status']??'UNALLOCATED'))!==$status)continue;
@@ -28,6 +31,11 @@ trait FinanceMatchingRuleRegisterTrait{
   $per=max(1,min(500,(int)($f['per_page']??100)));$current=max(1,(int)($f['page']??1));$total=count($rows);$pages=max(1,(int)ceil($total/max(1,$per)));if($current>$pages)$current=$pages;return ['data'=>array_slice($rows,($current-1)*$per,$per),'total'=>$total,'page'=>$current,'per_page'=>$per,'pages'=>$pages];
  }
  public static function fetchBankTransactionForClassification(PDO $pdo,int $id):?array{
-  $page=1;do{$batch=BankFinanceService::getTransactions($pdo,null,$page,500);foreach($batch['data'] as $tx)if((int)$tx['id']===$id)return $tx;$page++;}while(($page-1)*500<(int)$batch['total']);return null;
+  $page=1;do{$batch=BankFinanceService::getTransactions($pdo,null,$page,500);foreach($batch['data'] as $tx)if((int)$tx['id']===$id){if(self::bankDebitNeedsCashflowClassification($tx))$tx['classification_status']='UNALLOCATED';return $tx;}$page++;}while(($page-1)*500<(int)$batch['total']);return null;
+ }
+ private static function bankDebitNeedsCashflowClassification(array $tx):bool{
+  return strtoupper((string)($tx['classification_status']??''))==='AUTO'
+   && (float)($tx['debit_amount']??0)>0
+   && ((int)($tx['cash_flow_center_id']??0)<=0||(int)($tx['dds_category_id']??0)<=0);
  }
 }

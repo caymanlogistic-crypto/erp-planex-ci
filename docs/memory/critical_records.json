@@ -107,9 +107,9 @@
       "semantic_class": "IMPLEMENTATION",
       "truth_status": "VERIFIED",
       "criticality": "CRITICAL",
-      "verified_sha": "c1dcd2202129c38c8f9e7284e25053ed85d5524e",
-      "evidence": "tests/bank_sber_xlsx_parser_test.php; tests/bank_overlapping_import_mysql_test.php; tests/bank_statement_file_store_test.php",
-      "verification_note": "2026-12-16: selected SberBusiness XLSX import uses the existing bank finance import and matching pipeline. Local parser, overlap and file-store tests passed; the matching-rule service itself was unchanged.",
+      "verified_sha": "5cb6e76afaae69d106a13c4fa58760653d60009f",
+      "evidence": "tests/finance_bank_register_filters_test.php; LOCAL_PREFLIGHT_PASS for implementation SHA 5cb6e76afaae69d106a13c4fa58760653d60009f",
+      "verification_note": "2026-12-16: fully settled bank debits without both a cash-flow center and DDS article remain visibly UNALLOCATED in the bank register and classification form. Invoice settlement and bank facts are unchanged. Focused isolated MySQL test and finance preflight passed at implementation SHA.",
       "owning_paths": [
         "app/Service/FinanceMatchingRule*.php",
         "app/Http/Controllers/Company/BankFinanceActions/**",

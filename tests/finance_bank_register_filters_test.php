@@ -47,6 +47,7 @@ $pdo->exec("INSERT INTO bank_transactions(id,account_id,operation_date,document_
  (2,1,'2026-08-11','102','БЕТА','7702000002',200,0,'Покупка топлива','UNALLOCATED'),
  (3,1,'2026-08-12','103','ГАММА','7703000003',0,300,'Возврат средств','MANUAL'),
  (4,1,'2026-08-13','104','ДЕЛЬТА','7704000004',400,0,'Комиссия банка','NEEDS_REVIEW')");
+$pdo->exec('UPDATE bank_transactions SET cash_flow_center_id=5,dds_category_id=22 WHERE id=1');
 
 $r = R::fetchBankRegister($pdo, ['date_from'=>'', 'date_to'=>'', 'classification_status'=>'UNALLOCATED', 'page'=>1, 'per_page'=>100]);
 assertTrue($r['total'] === 1 && (int)$r['data'][0]['id'] === 2, 'empty dates must not break status filter');
@@ -82,6 +83,17 @@ $pdo->exec("UPDATE finance_operations SET status='POSTED' WHERE id=20");
 $pdo->exec('DELETE FROM finance_employee_movements WHERE id=30');
 assertTrue(R::fetchBankRegister($pdo,['classification_status'=>'UNALLOCATED'])['total']===1,'unmark immediately restores underlying status');
 assertTrue(R::fetchBankRegister($pdo,['search'=>'Спугов'])['total']===0,'unmark removes employee search attribution');
+
+// Settling a carrier invoice must not make an uncategorized bank debit white.
+$pdo->exec("INSERT INTO bank_transactions(id,account_id,operation_date,document_number,counterparty_name,counterparty_inn,debit_amount,credit_amount,purpose,classification_status) VALUES(5,1,'2026-09-01','105','ИП ПЕРЕВОЗЧИК','7705000005',80000,0,'Оплата перевозчику по счёту 17','AUTO')");
+$pending = R::fetchBankRegister($pdo,['classification_status'=>'UNALLOCATED']);
+assertTrue(in_array(5,array_map('intval',array_column($pending['data'],'id')),true),'automatically settled debit without CFU/DDS stays red/unallocated in register');
+$detail = R::fetchBankTransactionForClassification($pdo,5);
+assertTrue(($detail['classification_status']??'')==='UNALLOCATED','classification form uses the same visible status');
+$pdo->exec('UPDATE bank_transactions SET cash_flow_center_id=5 WHERE id=5');
+assertTrue(R::fetchBankTransactionForClassification($pdo,5)['classification_status']==='UNALLOCATED','both CFU and DDS are required to complete debit classification');
+$pdo->exec('UPDATE bank_transactions SET dds_category_id=22 WHERE id=5');
+assertTrue(R::fetchBankTransactionForClassification($pdo,5)['classification_status']==='AUTO','automatic debit becomes classified when CFU and DDS are filled');
 
 $wrapper = file_get_contents(__DIR__ . '/../app/Http/Controllers/Company/BankFinanceActions/indexAutoFilters.php');
 $register = file_get_contents(__DIR__ . '/../app/Service/FinanceMatchingRuleRegisterTrait.php');
