@@ -107,9 +107,9 @@
       "semantic_class": "IMPLEMENTATION",
       "truth_status": "VERIFIED",
       "criticality": "CRITICAL",
-      "verified_sha": "5cb6e76afaae69d106a13c4fa58760653d60009f",
-      "evidence": "tests/finance_bank_register_filters_test.php; LOCAL_PREFLIGHT_PASS for implementation SHA 5cb6e76afaae69d106a13c4fa58760653d60009f",
-      "verification_note": "2026-12-16: fully settled bank debits without both a cash-flow center and DDS article remain visibly UNALLOCATED in the bank register and classification form. Invoice settlement and bank facts are unchanged. Focused isolated MySQL test and finance preflight passed at implementation SHA.",
+      "verified_sha": "e2ec8b8f323d6f2682e58a9238e27944156f0ea3",
+      "evidence": "tests/finance_bank_invoice_settlement_architecture_test.php; tests/finance_bank_register_filters_test.php; focused isolated MySQL tests passed for implementation SHA e2ec8b8f323d6f2682e58a9238e27944156f0ea3",
+      "verification_note": "2026-12-16: bank matching rules no longer auto-allocate outgoing carrier payments to invoices. The owner links carrier payments to trips manually. Existing bank facts and manual settlement paths remain unchanged. Focused isolated MySQL tests passed at implementation SHA.",
       "owning_paths": [
         "app/Service/FinanceMatchingRule*.php",
         "app/Http/Controllers/Company/BankFinanceActions/**",
