@@ -13,8 +13,8 @@ mustContain('app/Http/Controllers/Company/BankFinanceController.php','settlement
 mustContain('app/Http/Controllers/Company/BankFinanceController.php','settlementSubmit','settlement submit controller action');
 $applyRules=file_get_contents(__DIR__.'/../app/Http/Controllers/Company/BankFinanceActions/applyRules.php');
 if($applyRules===false||str_contains($applyRules,'autoAllocateIncomingCustomerReceipts'))throw new RuntimeException('FAIL: apply rules must leave client receipts for manual settlement');
-mustContain('app/Http/Controllers/Company/BankFinanceActions/applyRules.php','FinanceCarrierBankAutoSettlementService.php','carrier bank auto-settlement service is loaded');
-mustContain('app/Http/Controllers/Company/BankFinanceActions/applyRules.php','autoAllocateOutgoingCarrierPayments','apply rules also settles unambiguous carrier payments');
+if(str_contains($applyRules,'FinanceCarrierBankAutoSettlementService')||str_contains($applyRules,'autoAllocateOutgoingCarrierPayments'))throw new RuntimeException('FAIL: apply rules must leave carrier payments for manual trip settlement');
+mustContain('app/Http/Controllers/Company/BankFinanceActions/applyRules.php','Оплаты перевозчикам к рейсам привязываются вручную','carrier payments remain available for manual trip settlement');
 mustContain('app/Http/Controllers/Company/BankFinanceActions/indexAutoFilters.php','bank-invoice-settlement-modal','dedicated settlement modal');
 mustContain('app/Http/Controllers/Company/BankFinanceActions/indexAutoFilters.php','settlementGenericPass','generic double-click fallback preserved');
 mustContain('app/Http/Controllers/Company/BankFinanceActions/indexAutoFilters.php','/settlement','specialized settlement endpoint used');
