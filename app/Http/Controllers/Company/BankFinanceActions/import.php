@@ -35,6 +35,11 @@
             $_SESSION['flash_error'] = 'Можно загружать только файлы в формате XLSX.';
             redirect_to('/company/finance/bank-accounts');
         }
+        $bankFormat = (string)($_POST['bank_format'] ?? '');
+        if (!in_array($bankFormat, ['vtb', 'sber'], true)) {
+            $_SESSION['flash_error'] = 'Выберите банк: ВТБ или Сбер.';
+            redirect_to('/company/finance/bank-accounts');
+        }
         $fileHash = hash_file('sha256', $tmpPath);
         if ($fileHash === false) {
             $_SESSION['flash_error'] = 'Не удалось прочитать файл.';
@@ -45,7 +50,7 @@
         $localPdo = $localDb->connection();
         applyLocalMigrations($localPdo);
         $parser = new \App\Service\BankStatementXlsxParser();
-        $parsed = $parser->parse($tmpPath);
+        $parsed = $parser->parse($tmpPath, $bankFormat, $originalName);
         if (empty($parsed['account_number']) && preg_match('/(?<!\d)(\d{20})(?!\d)/', $originalName, $m)) $parsed['account_number'] = $m[1];
         if (empty($parsed['account_number'])) {
             $_SESSION['flash_error'] = 'Не удалось определить номер счёта в файле. Проверьте формат выписки.';

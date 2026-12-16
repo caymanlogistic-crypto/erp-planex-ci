@@ -14,7 +14,7 @@ final class BankStatementXlsxParser
     private array $sharedStrings = [];
     private array $sheetMap = [];
 
-    public function parse(string $filePath): array
+    public function parse(string $filePath, ?string $bankFormat = null, ?string $filename = null): array
     {
         $this->sharedStrings = [];
         $this->sheetMap = [];
@@ -93,7 +93,17 @@ final class BankStatementXlsxParser
                 continue;
             }
 
-            if ($this->isDailyReportSheet($cells, $sheetName)) {
+            if ($bankFormat === 'sber') {
+                $statementData = $this->parseSberStatement($cells, $sheetName, $filename);
+                if ($statementData !== null) {
+                    $result['type'] = 'sber';
+                    $result['account_number'] = $statementData['account_number'];
+                    $result['period_from'] = $statementData['period_from'];
+                    $result['period_to'] = $statementData['period_to'];
+                    $result['transactions'] = array_merge($result['transactions'], $statementData['transactions']);
+                    $result['daily_balances'] = array_merge($result['daily_balances'], $statementData['daily_balances']);
+                }
+            } elseif ($this->isDailyReportSheet($cells, $sheetName)) {
                 $dailyData = $this->parseDailyReport($cells);
                 if ($dailyData !== null) {
                     $result['type'] = 'daily';
@@ -130,6 +140,9 @@ final class BankStatementXlsxParser
         }
 
         $zip->close();
+        if ($bankFormat === 'sber' && $result['type'] !== 'sber') {
+            throw new \RuntimeException('Файл не похож на выписку СберБизнес XLSX.');
+        }
         return $result;
     }
 
@@ -229,8 +242,11 @@ final class BankStatementXlsxParser
         if ($type === 's' && isset($cell->v)) {
             $index = (int)$cell->v;
             $value = $this->sharedStrings[$index] ?? '';
-        } elseif ($type === 'inlineStr' && isset($cell->is->t)) {
-            $value = (string)$cell->is->t;
+        } elseif ($type === 'inlineStr' && isset($cell->is)) {
+            $value = (string)($cell->is->t ?? '');
+            foreach ($cell->is->r as $run) {
+                $value .= (string)$run->t;
+            }
         } elseif (isset($cell->v)) {
             $value = (string)$cell->v;
         }
@@ -696,6 +712,131 @@ final class BankStatementXlsxParser
             'transactions' => $transactions,
             'daily_balances' => $daily_balances,
         ];
+    }
+
+    private function parseSberStatement(array $cells, string $sheetName, ?string $filename): ?array
+    {
+        $account = $cells[5]['M5'] ?? '';
+        if (!preg_match('/^\d{20}$/', $account) || $account !== $sheetName) {
+            return null;
+        }
+        $summaryRow = null;
+        foreach ($cells as $index => $row) {
+            if (($row['D' . $index] ?? '') === substr($account, 0, 5)) {
+                $summaryRow = $index;
+                break;
+            }
+        }
+        if ($summaryRow === null || $summaryRow < 13 || !isset($cells[$summaryRow + 5])) {
+            return null;
+        }
+        $from = $this->parseSberPrintedDate($cells[7]['C7'] ?? '');
+        $to = $this->parseSberPrintedDate($cells[7]['P7'] ?? '');
+        if ($from === null || $to === null || $from > $to) {
+            throw new \RuntimeException('Не удалось прочитать период внутри выписки СберБизнес.');
+        }
+        if ($filename !== null && preg_match('/(20\d{2})-(\d{2})(?:-(\d{2}))?(?!\d)/', $filename, $match)) {
+            $namedPeriod = sprintf('%04d-%02d', (int)$match[1], (int)$match[2]);
+            if (substr($from, 0, 7) !== $namedPeriod || substr($to, 0, 7) !== $namedPeriod
+                || (isset($match[3]) && ($from !== $namedPeriod . '-' . $match[3] || $to !== $from))) {
+                throw new \RuntimeException('Период выписки СберБизнес не совпадает с именем файла.');
+            }
+        }
+        $opening = $this->parseAmount($cells[$summaryRow + 3]['L' . ($summaryRow + 3)] ?? '');
+        $closing = $this->parseAmount($cells[$summaryRow + 5]['L' . ($summaryRow + 5)] ?? '');
+        $reportedDebit = $this->parseAmount($cells[$summaryRow + 4]['H' . ($summaryRow + 4)] ?? '');
+        $reportedCredit = $this->parseAmount($cells[$summaryRow + 4]['L' . ($summaryRow + 4)] ?? '');
+        $transactions = [];
+        $dailyTotals = [];
+        $debitCents = 0;
+        $creditCents = 0;
+        for ($index = 12; $index < $summaryRow; $index++) {
+            $row = $cells[$index] ?? [];
+            $date = $this->parseDate($row['B' . $index] ?? '');
+            if ($date === null) {
+                continue;
+            }
+            if ($date < $from || $date > $to) {
+                throw new \RuntimeException('Дата операции выходит за период выписки СберБизнес.');
+            }
+            $debit = $this->parseAmount($row['J' . $index] ?? '');
+            $credit = $this->parseAmount($row['N' . $index] ?? '');
+            if (($debit === '0.00') === ($credit === '0.00')) {
+                throw new \RuntimeException('У операции СберБизнес должна быть одна положительная сумма.');
+            }
+            $partyRaw = $credit !== '0.00' ? ($row['E' . $index] ?? '') : ($row['I' . $index] ?? '');
+            $purpose = $row['U' . $index] ?? '';
+            if (str_contains($partyRaw . $purpose, "\xEF\xBF\xBD")) {
+                throw new \RuntimeException('В файле СберБизнес повреждены название контрагента или назначение платежа. Экспортируйте выписку повторно с корректным текстом.');
+            }
+            $partyParts = preg_split('/\R/u', $partyRaw) ?: [];
+            $partyAccount = trim($partyParts[0] ?? '');
+            $partyInn = trim($partyParts[1] ?? '');
+            $partyName = trim(implode(' ', array_slice($partyParts, 2)));
+            $bankRaw = $row['R' . $index] ?? '';
+            preg_match('/\b\d{9}\b/', $bankRaw, $bikMatch);
+            $documentNumber = $row['O' . $index] ?? '';
+            $operationType = $row['Q' . $index] ?? '';
+            $transactions[] = [
+                'account_number' => $account,
+                'operation_date' => $date,
+                'document_number' => $documentNumber,
+                'operation_type' => $operationType,
+                'counterparty_name' => $partyName,
+                'counterparty_inn' => $partyInn,
+                'counterparty_bank_bik' => $bikMatch[0] ?? '',
+                'counterparty_account' => $partyAccount,
+                'debit_amount' => $debit,
+                'credit_amount' => $credit,
+                'purpose' => $purpose,
+                'dedupe_hash' => hash('sha256', implode('|', [$account, $date, $documentNumber, $debit, $credit, $partyAccount, $purpose])),
+            ];
+            $dailyTotals[$date]['debit'] = ($dailyTotals[$date]['debit'] ?? 0) + (int)str_replace('.', '', $debit);
+            $dailyTotals[$date]['credit'] = ($dailyTotals[$date]['credit'] ?? 0) + (int)str_replace('.', '', $credit);
+            $debitCents += (int)str_replace('.', '', $debit);
+            $creditCents += (int)str_replace('.', '', $credit);
+        }
+        $openingCents = (int)str_replace('.', '', $opening);
+        if ($this->formatCents($debitCents) !== $reportedDebit || $this->formatCents($creditCents) !== $reportedCredit
+            || $this->formatCents($openingCents + $creditCents - $debitCents) !== $closing) {
+            throw new \RuntimeException('Обороты или остаток выписки СберБизнес не сходятся с операциями.');
+        }
+        $balances = [];
+        $running = $openingCents;
+        for ($date = new \DateTimeImmutable($from), $end = new \DateTimeImmutable($to); $date <= $end; $date = $date->modify('+1 day')) {
+            $current = $date->format('Y-m-d');
+            $dayDebit = $dailyTotals[$current]['debit'] ?? 0;
+            $dayCredit = $dailyTotals[$current]['credit'] ?? 0;
+            $dayOpening = $this->formatCents($running);
+            $running += $dayCredit - $dayDebit;
+            $balances[] = [
+                'account_number' => $account,
+                'statement_date' => $current,
+                'currency' => 'RUR',
+                'opening_balance' => $dayOpening,
+                'debit_turnover' => $this->formatCents($dayDebit),
+                'credit_turnover' => $this->formatCents($dayCredit),
+                'closing_balance' => $this->formatCents($running),
+                'dedupe_hash' => hash('sha256', $account . '|' . $current . '|SBER'),
+            ];
+        }
+        return ['account_number' => $account, 'period_from' => $from, 'period_to' => $to,
+            'transactions' => $transactions, 'daily_balances' => $balances];
+    }
+
+    private function parseSberPrintedDate(string $value): ?string
+    {
+        if (!preg_match('/(\d{1,2})\s+([\p{L}]+)\s+(20\d{2})/u', mb_strtolower($value), $match)) {
+            return null;
+        }
+        $months = ['января' => 1, 'февраля' => 2, 'марта' => 3, 'апреля' => 4,
+            'мая' => 5, 'июня' => 6, 'июля' => 7, 'августа' => 8,
+            'сентября' => 9, 'октября' => 10, 'ноября' => 11, 'декабря' => 12];
+        $month = $months[$match[2]] ?? null;
+        if ($month === null || !checkdate($month, (int)$match[1], (int)$match[3])) {
+            return null;
+        }
+        return sprintf('%04d-%02d-%02d', (int)$match[3], $month, (int)$match[1]);
     }
 
     private function formatCents(int $cents): string

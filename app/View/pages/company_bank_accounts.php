@@ -275,6 +275,14 @@ $deleteImportUrl = app_url('/company/finance/bank-accounts/import/delete');
             <?= csrfField() ?>
             <div class="modal-body">
                 <div class="field">
+                    <label class="field-label" for="bank-statement-format">Формат банка</label>
+                    <select id="bank-statement-format" name="bank_format" class="input" required>
+                        <option value="">Выберите банк</option>
+                        <option value="vtb">ВТБ</option>
+                        <option value="sber">Сбер</option>
+                    </select>
+                </div>
+                <div class="field">
                     <label class="field-label">Файл выписки XLSX</label>
                     <input type="file" name="bank_statement" accept=".xlsx" required class="input">
                     <p class="field-msg">Принимаются только файлы в формате .xlsx (банковская выписка).</p>
