@@ -24,7 +24,14 @@ try {
     $localPdo = $localDb->connection();
 
     $settingsRows = \App\Service\BankStatementSettingsService::getActiveSettings($localPdo);
-    $importers = $settingsRows !== [] ? $settingsRows : [null];
+    $importers = $settingsRows;
+    if ($importers === []) {
+        if (\App\Service\BankStatementSettingsService::getSettings($localPdo) !== []) {
+            $_SESSION['flash_info'] = 'В настройках выписок нет активных подключений.';
+            redirect_to('/company/finance/bank-accounts');
+        }
+        $importers = [null];
+    }
 
     $totals = [
         'transactions' => 0,
@@ -80,6 +87,9 @@ try {
             $totals['reconciled'],
             $totals['skipped']
         );
+        if ($totals['errors'] > 0) {
+            $_SESSION['flash_success'] .= sprintf(' Ошибок импорта — %d.', $totals['errors']);
+        }
     } elseif ($totals['errors'] > 0) {
         $_SESSION['flash_error'] = 'Не удалось обновить выписки из почты. Проверьте настройки почты и повторите попытку.';
     } else {

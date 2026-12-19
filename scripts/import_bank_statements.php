@@ -105,9 +105,14 @@ try {
             foreach ($settingsList as $setting) {
                 echo "  Processing setting #{$setting['id']} ({$setting['bank_code']}: {$setting['username']})...\n";
 
-                $importer = new \App\Service\HardenedBankStatementImapImporter($setting);
-
-                $results = $importer->importAllRecent($localPdo, company_storage_path($company['storage_path'] ?? null, (int)$company['id']));
+                try {
+                    $importer = new \App\Service\HardenedBankStatementImapImporter($setting);
+                    $results = $importer->importAllRecent($localPdo, company_storage_path($company['storage_path'] ?? null, (int)$company['id']));
+                } catch (\Throwable $error) {
+                    echo "    ERROR: {$error->getMessage()}\n";
+                    $overallErrors++;
+                    continue;
+                }
 
                 $found = 0;
                 $imported = 0;
@@ -134,6 +139,8 @@ try {
                             if ($att['status'] === 'imported') {
                                 echo "    OK: {$label} / {$att['message']}\n";
                                 $imported++;
+                            } elseif ($att['status'] === 'reconciled') {
+                                echo "    OK: {$label} / {$att['message']}\n";
                             } elseif ($att['status'] === 'skipped') {
                                 echo "    SKIP: {$label} / {$att['message']}\n";
                                 $skipped++;

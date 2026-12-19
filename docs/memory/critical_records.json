@@ -107,9 +107,9 @@
       "semantic_class": "IMPLEMENTATION",
       "truth_status": "VERIFIED",
       "criticality": "CRITICAL",
-      "verified_sha": "e2ec8b8f323d6f2682e58a9238e27944156f0ea3",
-      "evidence": "tests/finance_bank_invoice_settlement_architecture_test.php; tests/finance_bank_register_filters_test.php; focused isolated MySQL tests passed for implementation SHA e2ec8b8f323d6f2682e58a9238e27944156f0ea3",
-      "verification_note": "2026-12-16: bank matching rules no longer auto-allocate outgoing carrier payments to invoices. The owner links carrier payments to trips manually. Existing bank facts and manual settlement paths remain unchanged. Focused isolated MySQL tests passed at implementation SHA.",
+      "verified_sha": "93764a799887c7a9e469cfd902add36b37aade5e",
+      "evidence": "tests/finance_bank_invoice_settlement_architecture_test.php; tests/finance_bank_invoice_settlement_behavioral_test.php; tests/finance_bank_register_filters_test.php; tests/finance_bank_statement_mail_import_test.php; focused local tests passed at implementation SHA 93764a799887c7a9e469cfd902add36b37aade5e",
+      "verification_note": "2026-12-19: settlement and register checks passed after the mail refresh and settings changes for Sber. The owner links outgoing carrier payments to trips manually. The Sber mailbox regression verifies sender and subject filtering, XLSX parsing and handoff to the existing import flow.",
       "owning_paths": [
         "app/Service/FinanceMatchingRule*.php",
         "app/Http/Controllers/Company/BankFinanceActions/**",

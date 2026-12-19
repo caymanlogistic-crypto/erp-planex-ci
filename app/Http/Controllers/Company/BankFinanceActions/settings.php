@@ -28,17 +28,18 @@
         applyLocalMigrations($localPdo);
 
         $bank = $_POST['bank_code'] ?? 'vtb';
-        if (!in_array($bank, ['vtb'], true)) {
+        if (!in_array($bank, ['vtb', 'sber'], true)) {
             $_SESSION['flash_error'] = 'Неподдерживаемый банк.';
             redirect_to($redirectUrl);
         }
+        $redirectUrl .= '?bank=' . $bank;
 
         $host = trim($_POST['imap_host'] ?? '');
         $port = (int)($_POST['imap_port'] ?? 0);
         $username = trim($_POST['username'] ?? '');
         $password = $_POST['password'] ?? '';
-        $senderFilter = trim($_POST['sender_filter'] ?? 'vtb-inform@vtb.ru');
-        $subjectFilter = trim($_POST['subject_filter'] ?? 'Регулярная выписка');
+        $senderFilter = trim($_POST['sender_filter'] ?? ($bank === 'vtb' ? 'vtb-inform@vtb.ru' : ''));
+        $subjectFilter = trim($_POST['subject_filter'] ?? ($bank === 'vtb' ? 'Регулярная выписка' : ''));
         $isActive = !empty($_POST['is_active']);
         $settingId = (int)($_POST['setting_id'] ?? 0);
 
@@ -54,8 +55,8 @@
             if ($username === '') {
                 $errors[] = 'Имя пользователя обязательно для активной настройки.';
             }
-            if ($password === '' && $settingId <= 0) {
-                $errors[] = 'Пароль обязателен при создании активной настройки.';
+            if ($bank === 'sber' && !filter_var($senderFilter, FILTER_VALIDATE_EMAIL)) {
+                $errors[] = 'Укажите точный адрес отправителя выписок Сбера.';
             }
             if (empty($_POST['imap_ssl'])) {
                 $errors[] = 'Для импорта выписок обязательно защищённое IMAP/TLS-соединение.';

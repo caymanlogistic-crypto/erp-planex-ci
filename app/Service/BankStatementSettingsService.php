@@ -31,18 +31,31 @@ final class BankStatementSettingsService
     public static function upsertSettings(PDO $localPdo, array $data): int
     {
         $id = isset($data['id']) && $data['id'] > 0 ? (int)$data['id'] : null;
+        $bank = $data['bank_code'] ?? 'vtb';
 
         if ($id) {
             $existing = self::getById($localPdo, $id);
+            if (($existing['bank_code'] ?? null) !== $bank) {
+                throw new \InvalidArgumentException('Это подключение относится к другому банку или больше не существует.');
+            }
         } else {
-            $existing = null;
+            $existing = self::getByBank($localPdo, $bank);
+            $id = isset($existing['id']) ? (int) $existing['id'] : null;
         }
 
-        $passwordEncrypted = '';
-        if (!empty($data['password'])) {
-            $passwordEncrypted = cryptoEncrypt($data['password']);
-        } elseif ($existing) {
-            $passwordEncrypted = $existing['password_encrypted'];
+        $password = $data['password'] ?? '';
+        $passwordEncrypted = $password !== '' ? cryptoEncrypt($password) : ($existing['password_encrypted'] ?? '');
+        if ($passwordEncrypted === '' && $bank === 'sber') {
+            $vtb = self::getByBank($localPdo, 'vtb');
+            if ($vtb !== null
+                && strcasecmp($vtb['imap_host'], $data['imap_host'] ?? '') === 0
+                && (int) $vtb['imap_port'] === (int) ($data['imap_port'] ?? 993)
+                && $vtb['username'] === ($data['username'] ?? '')) {
+                $passwordEncrypted = $vtb['password_encrypted'];
+            }
+        }
+        if (!empty($data['is_active']) && $passwordEncrypted === '') {
+            throw new \InvalidArgumentException('Укажите пароль почтового ящика для активного подключения.');
         }
 
         if ($id) {
@@ -60,7 +73,7 @@ final class BankStatementSettingsService
                  WHERE `id` = :id'
             );
             $stmt->execute([
-                ':bank_code' => $data['bank_code'] ?? 'vtb',
+                ':bank_code' => $bank,
                 ':imap_host' => $data['imap_host'] ?? '',
                 ':imap_port' => (int)($data['imap_port'] ?? 993),
                 ':imap_ssl' => !empty($data['imap_ssl']) ? 1 : 0,
@@ -81,7 +94,7 @@ final class BankStatementSettingsService
                 (:bank_code, :imap_host, :imap_port, :imap_ssl, :username, :password_encrypted, :sender_filter, :subject_filter, :is_active)'
         );
         $stmt->execute([
-            ':bank_code' => $data['bank_code'] ?? 'vtb',
+            ':bank_code' => $bank,
             ':imap_host' => $data['imap_host'] ?? '',
             ':imap_port' => (int)($data['imap_port'] ?? 993),
             ':imap_ssl' => !empty($data['imap_ssl']) ? 1 : 0,
@@ -92,6 +105,14 @@ final class BankStatementSettingsService
             ':is_active' => !empty($data['is_active']) ? 1 : 0,
         ]);
         return (int)$localPdo->lastInsertId();
+    }
+
+    private static function getByBank(PDO $localPdo, string $bank): ?array
+    {
+        $stmt = $localPdo->prepare('SELECT * FROM `bank_statement_settings` WHERE `bank_code` = :bank ORDER BY `id` ASC LIMIT 1');
+        $stmt->execute([':bank' => $bank]);
+        $row = $stmt->fetch(PDO::FETCH_ASSOC);
+        return $row !== false ? $row : null;
     }
 
     public static function getById(PDO $localPdo, int $id): ?array

@@ -11,6 +11,7 @@ final class HardenedBankStatementImapImporter
     private string $host;
     private int $port;
     private bool $useSsl;
+    private string $bankFormat;
     private string $username;
     private string $password;
     private string $fromAddress;
@@ -19,6 +20,10 @@ final class HardenedBankStatementImapImporter
     public function __construct(?array $settings = null)
     {
         $settings ??= [];
+        $this->bankFormat = (string) ($settings['bank_code'] ?? 'vtb');
+        if (!in_array($this->bankFormat, ['vtb', 'sber'], true)) {
+            throw new \InvalidArgumentException('Unsupported bank statement format.');
+        }
         $this->host = (string) ($settings['imap_host'] ?? getenv('BANK_IMAP_HOST') ?: 'imap.spaceweb.ru');
         $this->port = (int) ($settings['imap_port'] ?? getenv('BANK_IMAP_PORT') ?: 993);
         $this->useSsl = array_key_exists('imap_ssl', $settings)
@@ -28,8 +33,12 @@ final class HardenedBankStatementImapImporter
         $this->password = isset($settings['password_encrypted'])
             ? cryptoDecrypt((string) $settings['password_encrypted'])
             : (string) (getenv('BANK_IMAP_PASSWORD') ?: '');
-        $this->fromAddress = (string) ($settings['sender_filter'] ?? getenv('BANK_IMAP_FROM') ?: 'vtb-inform@vtb.ru');
-        $this->subjectContains = (string) ($settings['subject_filter'] ?? getenv('BANK_IMAP_SUBJECT_CONTAINS') ?: 'Регулярная выписка');
+        $this->fromAddress = $this->bankFormat === 'sber'
+            ? trim((string) ($settings['sender_filter'] ?? ''))
+            : (string) ($settings['sender_filter'] ?? getenv('BANK_IMAP_FROM') ?: 'vtb-inform@vtb.ru');
+        $this->subjectContains = $this->bankFormat === 'sber'
+            ? trim((string) ($settings['subject_filter'] ?? ''))
+            : (string) ($settings['subject_filter'] ?? getenv('BANK_IMAP_SUBJECT_CONTAINS') ?: 'Регулярная выписка');
     }
 
     public function importAllRecent(PDO $localPdo, string $companyStorageRoot): array
@@ -40,9 +49,13 @@ final class HardenedBankStatementImapImporter
         if ($this->username === '' || $this->password === '') {
             return [['status' => 'error', 'message' => 'IMAP is not configured.']];
         }
+        if ($this->bankFormat === 'sber' && !filter_var($this->fromAddress, FILTER_VALIDATE_EMAIL)) {
+            return [['status' => 'error', 'message' => 'Sber statement sender is not configured.']];
+        }
         $this->validateEndpoint();
 
         $results = [];
+        $fileStore = new BankStatementFileStore($companyStorageRoot);
         foreach ($this->listMailboxNames() as $mailboxName) {
             $mailbox = $this->openMailbox($mailboxName);
             if ($mailbox === false) {
@@ -50,12 +63,21 @@ final class HardenedBankStatementImapImporter
                 continue;
             }
             try {
-                $criteria = 'FROM "' . $this->escapeSearchValue($this->fromAddress)
-                    . '" SUBJECT "' . $this->escapeSearchValue($this->subjectContains) . '"';
+                $criteria = 'FROM "' . $this->escapeSearchValue($this->fromAddress) . '"';
+                if ($this->bankFormat === 'vtb') {
+                    $criteria .= ' SUBJECT "' . $this->escapeSearchValue($this->subjectContains) . '"';
+                }
                 $emails = imap_search($mailbox, $criteria) ?: [];
                 rsort($emails, SORT_NUMERIC);
-                foreach (array_slice($emails, 0, 20) as $msgNo) {
-                    $results[] = $this->processEmail($mailbox, (int) $msgNo, $localPdo, $mailboxName, new BankStatementFileStore($companyStorageRoot));
+                $matched = 0;
+                foreach ($emails as $msgNo) {
+                    if ($this->bankFormat === 'sber' && !$this->matchesSberMessage($mailbox, $msgNo)) {
+                        continue;
+                    }
+                    $results[] = $this->processEmail($mailbox, $msgNo, $localPdo, $mailboxName, $fileStore);
+                    if (++$matched === 20) {
+                        break;
+                    }
                 }
             } finally {
                 imap_close($mailbox);
@@ -89,6 +111,20 @@ final class HardenedBankStatementImapImporter
         return @imap_open($path, $this->username, $this->password, OP_READONLY, 0);
     }
 
+    private function matchesSberMessage($mailbox, int $msgNo): bool
+    {
+        $header = imap_headerinfo($mailbox, $msgNo);
+        $senders = $header->from ?? [];
+        if (count($senders) !== 1) {
+            return false;
+        }
+
+        $sender = ($senders[0]->mailbox ?? '') . '@' . ($senders[0]->host ?? '');
+        return strcasecmp($sender, $this->fromAddress) === 0
+            && ($this->subjectContains === ''
+                || mb_stripos($this->decodeMimeText((string) ($header->subject ?? '')), $this->subjectContains, 0, 'UTF-8') !== false);
+    }
+
     private function processEmail($mailbox, int $msgNo, PDO $localPdo, string $mailboxName, BankStatementFileStore $fileStore): array
     {
         $uid = sha1($mailboxName) . ':' . imap_uid($mailbox, $msgNo);
@@ -98,7 +134,11 @@ final class HardenedBankStatementImapImporter
         }
 
         $attachments = [];
-        foreach (($structure->parts ?? []) as $index => $part) {
+        $parts = $structure->parts ?? [];
+        if ($parts === []) {
+            $this->collectAttachments($structure, '1', $mailbox, $msgNo, $attachments);
+        }
+        foreach ($parts as $index => $part) {
             $this->collectAttachments($part, (string) ($index + 1), $mailbox, $msgNo, $attachments);
         }
         if ($attachments === []) {
@@ -119,7 +159,8 @@ final class HardenedBankStatementImapImporter
             $newFile = false;
             $hash = null;
             try {
-                $parsed = (new BankStatementXlsxParser())->parse($tmpPath);
+                // Mail attachment names may contain the send date instead of the statement period.
+                $parsed = (new BankStatementXlsxParser())->parse($tmpPath, $this->bankFormat);
                 $hash = hash('sha256', $content);
                 $newFile = !$fileStore->has($hash);
                 $fileStore->save($tmpPath, $hash);
@@ -175,6 +216,9 @@ final class HardenedBankStatementImapImporter
         }
         if ($filename !== '' && preg_match('/\.xlsx$/i', $filename)) {
             $content = imap_fetchbody($mailbox, $msgNo, $partNumber, FT_PEEK);
+            if ($content === false) {
+                return;
+            }
             $content = match ((int) ($part->encoding ?? 0)) {
                 3 => imap_base64($content),
                 4 => imap_qprint($content),
@@ -193,7 +237,16 @@ final class HardenedBankStatementImapImporter
     {
         $decoded = '';
         foreach (imap_mime_header_decode($value) ?: [] as $piece) {
-            $decoded .= (string) ($piece->text ?? '');
+            $text = (string) ($piece->text ?? '');
+            $charset = (string) ($piece->charset ?? 'default');
+            if (strcasecmp($charset, 'default') !== 0) {
+                try {
+                    $text = mb_convert_encoding($text, 'UTF-8', $charset);
+                } catch (\ValueError) {
+                    // Some mail clients use unregistered MIME charset names.
+                }
+            }
+            $decoded .= $text;
         }
         return trim($decoded !== '' ? $decoded : $value);
     }
