@@ -124,9 +124,9 @@
       "semantic_class": "IMPLEMENTATION",
       "truth_status": "VERIFIED",
       "criticality": "CRITICAL",
-      "verified_sha": "1cc9df6c7a2e8901b272b041bcb64276a2d525f2",
-      "evidence": "https://github.com/caymanlogistic-crypto/erp-planex-ci/blob/1cc9df6c7a2e8901b272b041bcb64276a2d525f2/scripts/waste_trip_393_restore_sync.php; https://github.com/caymanlogistic-crypto/erp-planex-ci/blob/1cc9df6c7a2e8901b272b041bcb64276a2d525f2/.github/workflows/waste_trip_393_restore_sync.yml; local:tests/waste_trip_legacy_mapping_test.php PASS; local:tests/waste_trip_synchronization_mysql_test.php PASS",
-      "verification_note": "2026-12-22: one-trip guarded restoration sync for legacy flight 393 and ERP trip id 202. Source identity, completed status and exact 17-request composition are checked before write; the existing ERP identity and three payment tables are checked before/after. The existing syncLegacyOwnedState service archives removed request links and preserves payment rows. Local mapping and MySQL synchronization tests passed. Production preview/apply and direct readback remain execution steps, not claimed by this code verification.",
+      "verified_sha": "b3df7a7a29d86bff2258160eeb9f8073bcd4f90b",
+      "evidence": "https://github.com/caymanlogistic-crypto/erp-planex-ci/blob/b3df7a7a29d86bff2258160eeb9f8073bcd4f90b/scripts/waste_trip_393_restore_sync.php; https://github.com/caymanlogistic-crypto/erp-planex-ci/blob/1cc9df6c7a2e8901b272b041bcb64276a2d525f2/.github/workflows/waste_trip_393_restore_sync.yml; local:tests/waste_trip_legacy_mapping_test.php PASS; local:tests/waste_trip_synchronization_mysql_test.php PASS",
+      "verification_note": "2026-12-22: one-trip guarded restoration sync for legacy flight 393 and ERP trip id 202. Source identity, completed status and exact 17-request composition are checked before write; the ERP identity and three payment tables are checked before/after. A source-deleted ERP card is restored only with the matching cancellation reason and audit marker; user-deleted cards are rejected. The existing syncLegacyOwnedState service archives removed request links. Local mapping and MySQL synchronization tests passed. Production preview/apply and direct readback remain execution steps, not claimed by this code verification.",
       "owning_paths": [
         "app/Service/WasteTrip*.php",
         "app/Service/RegistryManagerPresentation.php",
