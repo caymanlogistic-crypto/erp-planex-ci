@@ -57,14 +57,22 @@ if ($column === false) throw new RuntimeException('Request archival migration mi
 
 $tripQuery = $tenant->prepare('SELECT * FROM waste_trips WHERE business_id=393 OR legacy_flight_id=393 ORDER BY id');
 $requestQuery = $tenant->prepare('SELECT fr.zayavka_id,wtr.removed_at FROM waste_trip_requests wtr JOIN feo_requests fr ON fr.id=wtr.feo_request_id WHERE wtr.waste_trip_id=? ORDER BY wtr.position_no,wtr.id');
+$deletionQuery = $tenant->prepare("SELECT after_json FROM waste_trip_audit_log WHERE waste_trip_id=? AND action='cancel' ORDER BY id DESC");
 $financeTables = ['waste_trip_general_payments','waste_trip_customer_payments','waste_trip_carrier_payments'];
-$snapshot = static function () use ($tenant, $tripQuery, $requestQuery, $financeTables): array {
+$snapshot = static function () use ($tenant, $tripQuery, $requestQuery, $deletionQuery, $financeTables): array {
     $tripQuery->execute();
     $rows = $tripQuery->fetchAll();
     if (count($rows) !== 1 || (int)$rows[0]['id'] !== 202 || (int)$rows[0]['business_id'] !== 393
-        || (int)$rows[0]['legacy_flight_id'] !== 393 || $rows[0]['source_system'] !== 'legacy_sync'
-        || $rows[0]['deleted_at'] !== null) throw new RuntimeException('ERP trip identity mismatch');
+        || (int)$rows[0]['legacy_flight_id'] !== 393 || $rows[0]['source_system'] !== 'legacy_sync') {
+        throw new RuntimeException('ERP trip identity mismatch');
+    }
     $trip = $rows[0];
+    $deletionQuery->execute([202]);
+    $deletionReason = null;
+    foreach ($deletionQuery->fetchAll(PDO::FETCH_COLUMN) as $json) {
+        $event = json_decode((string)$json, true);
+        if (($event['deleted'] ?? false) === true) { $deletionReason = $event['reason'] ?? null; break; }
+    }
     $requestQuery->execute([202]);
     $links = $requestQuery->fetchAll();
     $active = array_values(array_map('strval', array_column(array_filter($links, static fn(array $r): bool => $r['removed_at'] === null), 'zayavka_id')));
@@ -74,7 +82,7 @@ $snapshot = static function () use ($tenant, $tripQuery, $requestQuery, $finance
         $query->execute([202]);
         $finance[$table] = $query->fetchAll();
     }
-    return ['trip'=>$trip, 'active'=>$active, 'links'=>$links,
+    return ['trip'=>$trip, 'deletion_reason'=>$deletionReason, 'active'=>$active, 'links'=>$links,
         'finance_hash'=>hash('sha256', json_encode($finance, JSON_THROW_ON_ERROR))];
 };
 $before = $snapshot();
@@ -84,21 +92,51 @@ echo 'WASTE_TRIP_393_PREVIEW='.json_encode([
     'source_request_count'=>count($expectedRequests), 'erp_active_request_count'=>count($before['active']),
     'extra_active_request_ids'=>array_values(array_diff($before['active'], $expectedRequests)),
     'missing_active_request_ids'=>array_values(array_diff($expectedRequests, $before['active'])),
+    'soft_deleted'=>$before['trip']['deleted_at'] !== null,
+    'deletion_reason'=>$before['deletion_reason'],
     'sync_error'=>$before['trip']['legacy_sync_error'],
     'last_success_at'=>$before['trip']['legacy_last_success_at'], 'digest'=>$digest,
 ], JSON_UNESCAPED_UNICODE|JSON_UNESCAPED_SLASHES|JSON_THROW_ON_ERROR).PHP_EOL;
 if ($mode === 'preview') { echo "WASTE_TRIP_393_PREVIEW_PASS\n"; exit(0); }
 if (!hash_equals($expectedDigest, $digest)) throw new RuntimeException('Source or ERP changed after preview');
+if ($before['trip']['deleted_at'] !== null && ($before['trip']['status'] !== 'cancelled'
+    || $before['trip']['cancellation_reason'] !== 'Рейс удалён из старой БД'
+    || $before['deletion_reason'] !== 'legacy_source_deleted')) {
+    throw new RuntimeException('ERP trip was not soft-deleted by legacy source sync');
+}
 
 WasteTripService::syncLegacyOwnedState($tenant, 202, $state);
+if ($before['trip']['deleted_at'] !== null) {
+    $tenant->beginTransaction();
+    try {
+        $restore = $tenant->prepare("UPDATE waste_trips SET deleted_at=NULL,cancellation_reason=NULL,cancelled_at=NULL,
+            cancelled_by_user_id=NULL,cancelled_by_role=NULL,lock_version=lock_version+1
+            WHERE id=202 AND business_id=393 AND legacy_flight_id=393 AND source_system='legacy_sync'
+              AND deleted_at=? AND cancellation_reason='Рейс удалён из старой БД'");
+        $restore->execute([$before['trip']['deleted_at']]);
+        if ($restore->rowCount() !== 1) throw new RuntimeException('ERP restoration conflicted with another update');
+        \App\Service\FinanceObligationService::syncWasteTrip($tenant, 202);
+        $audit = $tenant->prepare("INSERT INTO waste_trip_audit_log (waste_trip_id,action,before_json,after_json,actor_user_id,actor_role) VALUES (202,'update',?,?,NULL,'legacy_sync')");
+        $audit->execute([
+            json_encode(['deleted'=>true,'reason'=>'legacy_source_deleted'], JSON_THROW_ON_ERROR),
+            json_encode(['source'=>'legacy_restore_393','deleted'=>false,'business_id'=>393], JSON_THROW_ON_ERROR),
+        ]);
+        $tenant->commit();
+    } catch (Throwable $error) {
+        if ($tenant->inTransaction()) $tenant->rollBack();
+        throw $error;
+    }
+}
 $after = $snapshot();
 if ($after['trip']['status'] !== 'completed' || $after['trip']['legacy_sync_error'] !== null
-    || $after['active'] !== $expectedRequests || $after['finance_hash'] !== $before['finance_hash']) {
+    || $after['trip']['deleted_at'] !== null || $after['active'] !== $expectedRequests
+    || $after['finance_hash'] !== $before['finance_hash']) {
     throw new RuntimeException('Post-sync invariant failed');
 }
 echo 'WASTE_TRIP_393_APPLY='.json_encode([
     'trip_id'=>202, 'status'=>$after['trip']['status'], 'active_request_count'=>count($after['active']),
     'extra_request_archived'=>!in_array('325266', $after['active'], true),
+    'soft_deleted'=>false,
     'sync_error'=>$after['trip']['legacy_sync_error'], 'last_success_at'=>$after['trip']['legacy_last_success_at'],
     'financial_rows_unchanged'=>true,
 ], JSON_UNESCAPED_UNICODE|JSON_UNESCAPED_SLASHES|JSON_THROW_ON_ERROR).PHP_EOL;
