@@ -1,0 +1,109 @@
+name: Waste Trip 393 Restore Sync
+
+on:
+  workflow_dispatch:
+    inputs:
+      source_sha:
+        description: Exact canonical SHA
+        required: true
+        type: string
+      mode:
+        description: Preview or apply
+        required: true
+        type: choice
+        options: [preview, apply]
+      expected_digest:
+        description: Digest from preview; required for apply
+        required: false
+        type: string
+      confirm:
+        description: APPLY_WASTE_TRIP_393; required for apply
+        required: false
+        type: string
+
+permissions:
+  contents: read
+  actions: read
+
+concurrency:
+  group: erpv2-controlled-deploy
+  cancel-in-progress: false
+
+env:
+  CANONICAL_BRANCH: chatgpt/production-stabilization-20260802
+  LIVE_ROOT: /home/s/spugovxsim/planexp/public_html/erpv2
+  DEPLOY_MARKER: /home/s/spugovxsim/planexp/deploy/P07_erpv2_deployed_commit.txt
+
+jobs:
+  sync:
+    if: ${{ github.repository == 'caymanlogistic-crypto/erp-planex-ci' }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ inputs.source_sha }}
+          fetch-depth: 0
+      - name: Verify source and inputs
+        env:
+          SOURCE_SHA: ${{ inputs.source_sha }}
+          MODE: ${{ inputs.mode }}
+          EXPECTED_DIGEST: ${{ inputs.expected_digest }}
+          CONFIRM: ${{ inputs.confirm }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          [[ "$SOURCE_SHA" =~ ^[0-9a-f]{40}$ ]]
+          test "$(git rev-parse HEAD)" = "$SOURCE_SHA"
+          test "$(git ls-remote origin refs/heads/${CANONICAL_BRANCH} | awk '{print $1}')" = "$SOURCE_SHA"
+          php -l scripts/waste_trip_393_restore_sync.php
+          case "$MODE" in
+            preview) test -z "$EXPECTED_DIGEST" && test -z "$CONFIRM" ;;
+            apply) [[ "$EXPECTED_DIGEST" =~ ^[0-9a-f]{64}$ ]] && test "$CONFIRM" = APPLY_WASTE_TRIP_393 ;;
+            *) exit 1 ;;
+          esac
+      - name: Configure SSH
+        env:
+          PRIVATE_KEY: ${{ secrets.ERPV2_SSH_PRIVATE_KEY }}
+          KNOWN_HOSTS: ${{ secrets.ERPV2_SSH_KNOWN_HOSTS }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          install -d -m 700 "$HOME/.ssh"
+          printf '%s\n' "$PRIVATE_KEY" > "$HOME/.ssh/waste_trip_393_key"
+          printf '%s\n' "$KNOWN_HOSTS" > "$HOME/.ssh/known_hosts"
+          chmod 600 "$HOME/.ssh/waste_trip_393_key" "$HOME/.ssh/known_hosts"
+      - name: Preview or apply one linked trip
+        env:
+          SOURCE_SHA: ${{ inputs.source_sha }}
+          MODE: ${{ inputs.mode }}
+          EXPECTED_DIGEST: ${{ inputs.expected_digest }}
+          SSH_HOST: ${{ secrets.ERPV2_SSH_HOST }}
+          SSH_PORT: ${{ secrets.ERPV2_SSH_PORT }}
+          SSH_USER: ${{ secrets.ERPV2_SSH_USER }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          remote=(ssh -p "$SSH_PORT" -i "$HOME/.ssh/waste_trip_393_key" -o IdentitiesOnly=yes -o StrictHostKeyChecking=yes "$SSH_USER@$SSH_HOST")
+          deployed="$("${remote[@]}" "cat '$DEPLOY_MARKER'")"
+          [[ "$deployed" =~ ^[0-9a-f]{40}$ ]]
+          git merge-base --is-ancestor "$deployed" "$SOURCE_SHA"
+          cat scripts/waste_trip_393_restore_sync.php | "${remote[@]}" \
+            "PLANEX_ROOT='$LIVE_ROOT' PLANEX_REPAIR_MODE='$MODE' PLANEX_REPAIR_EXPECTED_DIGEST='$EXPECTED_DIGEST' /usr/bin/php8.5" | tee result.txt
+          if [ "$MODE" = preview ]; then
+            grep -Fqx 'WASTE_TRIP_393_PREVIEW_PASS' result.txt
+          else
+            grep -Fqx 'WASTE_TRIP_393_APPLY_PASS' result.txt
+          fi
+          test "$("${remote[@]}" "cat '$DEPLOY_MARKER'")" = "$deployed"
+      - name: Save result
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: waste-trip-393-restore-${{ github.run_id }}
+          path: result.txt
+          if-no-files-found: ignore
+      - name: Cleanup SSH key
+        if: always()
+        shell: bash
+        run: rm -f "$HOME/.ssh/waste_trip_393_key"
